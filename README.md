@@ -137,6 +137,7 @@ expected: the daemon re-seals during that boot, and it's gone again on the next.
 | File | Installed to | Purpose |
 |------|--------------|---------|
 | `install.sh` | — | Preflight checks (root / SIP / Authenticated Root) + installs everything |
+| `uninstall.sh` | — | Unloads the daemon and removes the installed files |
 | `disable-screentime.sh` | `/Library/Scripts/` | The patch: edit plists on the System volume, reseal snapshot |
 | `com.disable-screentime.plist` | `/Library/LaunchDaemons/` | Runs the patch on every boot (post-update reapply) |
 
@@ -144,9 +145,10 @@ expected: the daemon re-seals during that boot, and it's gone again on the next.
 
 ## Uninstall
 
+Same as the installer — clone and run:
+
 ```bash
-sudo launchctl bootout system /Library/LaunchDaemons/com.disable-screentime.plist 2>/dev/null
-sudo rm /Library/LaunchDaemons/com.disable-screentime.plist /Library/Scripts/disable-screentime.sh
+git clone https://github.com/jasonzli-DEV/Screentime-Remover /tmp/screentime-remover && sudo bash /tmp/screentime-remover/uninstall.sh
 ```
 
 That stops the patch from being re-applied. To bring Screen Time back fully,
