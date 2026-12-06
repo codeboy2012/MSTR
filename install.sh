@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Screentime-Remover installer -- one command, idempotent.
+# MSTR installer -- one command, idempotent.
 #
 #     sudo bash install.sh
 #
