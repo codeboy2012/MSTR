@@ -1,6 +1,6 @@
 # MSTR
 
-Permanently remove Screen Time from macOS 15 (Sequoia), 26 (Tahoe) and 27.
+Permanently remove Screen Time from macOS 15 (Sequoia), 26 (Tahoe) and 27 (Golden Gate).
 
 Screen Time is not one setting — it is three background agents. Turning it off in
 Settings (on releases that still have the toggle) only hides the dashboard: the
