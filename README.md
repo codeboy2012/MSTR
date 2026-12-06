@@ -117,6 +117,45 @@ exits `0` when the patch is in place, `1` when it is not.
 
 ---
 
+## Debugging
+
+```bash
+sudo bash install.sh --debug                               # installer, forwards to the patch
+sudo bash /Library/Scripts/disable-screentime.sh --debug   # just the patch script
+```
+
+`--debug` prints everything that decides each step, to stderr, with a `[debug]`
+prefix, on top of a `set -x` trace of the script itself:
+
+- macOS build, architecture, uid and shell version;
+- raw `csrutil status`, `csrutil authenticated-root status`, `fdesetup status`
+  and the boot mount line;
+- which agents were found, and each one's `Disabled` and `Label` values;
+- the resolved System volume, the mount line, every plist write with its
+  read-back value, and the snapshot list after `bless`;
+- hashes of the installed files before/after, launchd state, and the tail of the
+  daemon log.
+
+Behaviour is unchanged: `--check` still exits `0` when patched and `1` when not,
+and unknown options are rejected (`usage: sudo bash install.sh [--debug]`)
+rather than silently ignored.
+
+The daemon runs without `--debug`, because a trace every boot would bury the
+log. To debug the boot path, add the flag to its arguments temporarily:
+
+```bash
+sudo /usr/libexec/PlistBuddy -c 'Add :ProgramArguments:2 string --debug' \
+  /Library/LaunchDaemons/com.disable-screentime.plist
+# undo with:
+sudo /usr/libexec/PlistBuddy -c 'Delete :ProgramArguments:2' \
+  /Library/LaunchDaemons/com.disable-screentime.plist
+```
+
+Its output lands in `/var/log/disable-screentime.log`, which the plist points
+both stdout and stderr at.
+
+---
+
 ## How it works
 
 Three LaunchAgents on the System volume drive Screen Time:

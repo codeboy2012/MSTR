@@ -2,7 +2,7 @@
 #
 # MSTR installer -- one command, idempotent.
 #
-#     sudo bash install.sh
+#     sudo bash install.sh [--debug]
 #
 # Does everything it can in one run: checks the two macOS prerequisites,
 # installs or refreshes the patch script and the boot daemon, applies the patch
@@ -12,6 +12,11 @@
 # reboot. csrutil only accepts those switches from Recovery OS, so the installer
 # detects what is still on, prints the exact steps, and exits. It never reboots
 # your Mac -- it tells you when a reboot is needed instead.
+#
+# --debug prints everything that decides each step: the raw csrutil, fdesetup,
+# sw_vers and diskutil output, every agent plist value, hashes of the files it
+# installed, launchd state, plus a shell trace (set -x) of this script and of the
+# patch script it calls. Traces go to stderr; nothing is hidden or skipped.
 #
 # Exit codes: 0 = done (patched now or already patched), 1 = something failed.
 
@@ -27,6 +32,32 @@ red()   { printf '\033[31m%s\033[0m\n' "$1"; }
 green() { printf '\033[32m%s\033[0m\n' "$1"; }
 blue()  { printf '\033[34m%s\033[0m\n' "$1"; }
 dim()   { printf '\033[2m%s\033[0m\n' "$1"; }
+
+# ---------------------------------------------------------------------------
+# 0. Options
+# ---------------------------------------------------------------------------
+debug=0
+for arg in "$@"; do
+    case "$arg" in
+        --debug) debug=1 ;;
+        *)
+            red "Unknown option: $arg"
+            echo "usage: sudo bash $0 [--debug]"
+            exit 1
+            ;;
+    esac
+done
+
+debug() { # magenta, stderr, always exits 0 so set -e never sees it
+    [[ "$debug" -eq 1 ]] && printf '\033[35m[debug]\033[0m %s\n' "$*" >&2
+    return 0
+}
+
+if [[ "$debug" -eq 1 ]]; then
+    PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
+    set -x
+fi
+debug "args=[$*] shell=$BASH_VERSION uid=$(id -u) src=$SRC_DIR"
 
 # ---------------------------------------------------------------------------
 # 1. Root
@@ -45,6 +76,7 @@ blue "==> Checking prerequisites"
 # mechanism entirely, so refuse rather than fail halfway through.
 os_version=$(sw_vers -productVersion)
 os_major=${os_version%%.*}
+debug "os=$(sw_vers -productName) $os_version build=$(sw_vers -buildVersion) arch=$(uname -m)"
 if [[ "$os_major" -lt 11 ]]; then
     red "  [fail] macOS $os_version is too old: this patch reseals the sealed System"
     red "         volume, which starts at Big Sur (11). macOS 15, 26 and 27 are supported."
@@ -63,6 +95,7 @@ fi
 if grep -qi 'Filesystem Protections:[[:space:]]*disabled' <<<"$sip_status"; then
     sip_ok=1
 fi
+debug "csrutil status -> $(tr '\n' ';' <<<"$sip_status") | sip_ok=$sip_ok"
 
 arv_status="$(csrutil authenticated-root status 2>/dev/null || true)"
 arv_ok=0
@@ -71,6 +104,9 @@ if grep -qi 'Authenticated Root status:[[:space:]]*disabled' <<<"$arv_status"; t
 elif [[ -z "$arv_status" ]]; then
     arv_ok=1   # command not present on older macOS: nothing to disable
 fi
+debug "csrutil authenticated-root status -> $(tr '\n' ';' <<<"$arv_status") | arv_ok=$arv_ok"
+debug "fdesetup status -> $(fdesetup status 2>&1 | tr '\n' ';')"
+debug "boot volume: $(mount | awk '$3 == "/"')"
 
 if [[ "$sip_ok" -eq 0 || "$arv_ok" -eq 0 ]]; then
     [[ "$sip_ok" -eq 1 ]] || red "  [fail] SIP is still protecting the System volume."
@@ -110,11 +146,14 @@ dim  "  [..] macOS $os_version ($(uname -m))"
 # ---------------------------------------------------------------------------
 blue "==> Installing patch script and daemon"
 install -d -m 755 /Library/Scripts
+debug "before: $(shasum -a 256 "$SCRIPT_DEST" "$DAEMON_DEST" 2>/dev/null | tr '\n' ' ' || true)"
 
 install_file() {   # src dest mode
     if [[ -f "$2" ]] && cmp -s "$1" "$2"; then
         green "  [ok] $2 unchanged"
+        debug "$2 identical to $1"
     else
+        debug "$2 differs from $1 -- installing $1 as $3"
         install -m "$3" -o root -g wheel "$1" "$2"
         green "  [ok] $2 installed"
     fi
@@ -122,6 +161,8 @@ install_file() {   # src dest mode
 
 install_file "$SRC_DIR/lib/disable-screentime.sh"        "$SCRIPT_DEST" 755
 install_file "$SRC_DIR/lib/com.disable-screentime.plist" "$DAEMON_DEST" 644
+debug "after:  $(shasum -a 256 "$SCRIPT_DEST" "$DAEMON_DEST" 2>/dev/null | tr '\n' ' ' || true)"
+debug "source: $(shasum -a 256 "$SRC_DIR/lib/disable-screentime.sh" "$SRC_DIR/lib/com.disable-screentime.plist" | tr '\n' ' ')"
 
 # ---------------------------------------------------------------------------
 # 4. Apply the patch. The running snapshot is checked first so the last thing
@@ -132,8 +173,12 @@ blue "==> Applying patch to the System volume"
 # the two can never disagree about what "patched" means.
 patched=1
 bash "$SCRIPT_DEST" --check >/dev/null 2>&1 || patched=0
+debug "--check says patched=$patched"
 
-if ! bash "$SCRIPT_DEST"; then
+# Forward the debug flag so the mount, the plist writes and bless are traced too.
+patch_flag=""
+[[ "$debug" -eq 1 ]] && patch_flag="--debug"
+if ! bash "$SCRIPT_DEST" $patch_flag; then
     red "  [fail] patching failed -- see the messages above"
     exit 1
 fi
@@ -148,9 +193,12 @@ launchctl bootstrap system "$DAEMON_DEST"
 
 if ! launchctl print "system/$DAEMON_LABEL" >/dev/null 2>&1; then
     red "  [fail] daemon did not register"
+    debug "launchctl print output: $(launchctl print "system/$DAEMON_LABEL" 2>&1 | tr '\n' ';')"
     exit 1
 fi
 green "  [ok] $DAEMON_LABEL registered"
+debug "daemon: $(launchctl print "system/$DAEMON_LABEL" 2>&1 | grep -E 'state =|last exit code|runs =' | tr '\n' ';')"
+debug "log: $(tail -3 /var/log/disable-screentime.log 2>/dev/null | tr '\n' ';' || echo '<none>')"
 
 # ---------------------------------------------------------------------------
 # 6. Report
@@ -171,3 +219,4 @@ echo
 dim "Keep SIP and Authenticated Root disabled: the daemon needs them to re-apply"
 dim "the patch after macOS updates. After an update, Screen Time may be live for"
 dim "exactly one boot while the daemon re-seals; the next boot is clean."
+debug "finished with status 0"
