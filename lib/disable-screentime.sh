@@ -2,9 +2,9 @@
 #
 # disable-screentime.sh
 #
-# Adds `Disabled=true` to the Screen Time LaunchAgents on the sealed System
-# volume, then re-seals a new boot snapshot with `bless`. macOS boots from that
-# snapshot, so the agents never launch.
+# Adds `Disabled=true` to the Screen Time and Family Controls launchd jobs on
+# the sealed System volume, then re-seals a new boot snapshot with `bless`.
+# macOS boots from that snapshot, so the jobs never launch.
 #
 # Installed to /Library/Scripts and run on every boot by the LaunchDaemon so
 # the patch is re-applied after macOS updates (which ship a fresh, unpatched
@@ -17,7 +17,7 @@
 #   --check  report state only: exit 0 = patched, 1 = patch still needed.
 #            The installer uses this so both files share one rule for what
 #            counts as patched; they cannot drift apart.
-#   --debug  print everything that decides each step: which agents were found,
+#   --debug  print everything that decides each step: which jobs were found,
 #            every plist value, the resolved System volume, the mount, the exact
 #            bless invocation, and a shell trace (set -x). Goes to stderr.
 #
@@ -26,7 +26,23 @@
 set -uo pipefail
 
 AGENT_DIR=/System/Library/LaunchAgents
+DAEMON_DIR=/System/Library/LaunchDaemons
 PB=/usr/libexec/PlistBuddy
+
+# Screen Time: dashboard, enforcement, and the usage database writer.
+SCREEN_AGENTS="com.apple.ScreenTimeAgent
+com.apple.ScreenTimeSettingsAgent
+com.apple.UsageTrackingAgent"
+
+# Family Controls: parental controls, their UI agent, ask/approval notifications
+# and the managed-settings enforcer they share. Left alone on purpose:
+# com.apple.familycircled, which is iCloud Family Sharing (purchases, sharing),
+# not parental controls.
+FAMILY_AGENTS="com.apple.FamilyControlsAgent
+com.apple.familycontrols.useragent
+com.apple.familynotificationd
+com.apple.ManagedSettingsAgent"
+FAMILY_DAEMONS="com.apple.familycontrols"
 
 say() { echo "disable-screentime: $*"; }
 
@@ -54,34 +70,35 @@ if [[ "$debug_enabled" -eq 1 ]]; then
 fi
 debug "args=[$*] shell=$BASH_VERSION uid=$(id -u)"
 
-# Agent names this macOS ships. A release that drops or renames one is handled
-# by skipping it -- no globbing for look-alike plists, so nothing Apple didn't
-# mean gets disabled.
-agents() {
+# Jobs this macOS actually ships, as "<dir>/<name>" relative to /System/Library.
+# A release that drops or renames one is handled by skipping it -- no globbing
+# for look-alike plists, so nothing Apple didn't mean gets disabled.
+jobs() {
     local name
-    for name in com.apple.ScreenTimeAgent \
-                com.apple.ScreenTimeSettingsAgent \
-                com.apple.UsageTrackingAgent; do
-        [[ -f "$AGENT_DIR/$name.plist" ]] && echo "$name"
+    for name in $SCREEN_AGENTS $FAMILY_AGENTS; do
+        [[ -f "$AGENT_DIR/$name.plist" ]] && echo "LaunchAgents/$name"
+    done
+    for name in $FAMILY_DAEMONS; do
+        [[ -f "$DAEMON_DIR/$name.plist" ]] && echo "LaunchDaemons/$name"
     done
 }
 
-# Which of the given agents don't say Disabled=true yet.
+# Which of the given jobs don't say Disabled=true yet.
 unpatched() {
-    local name
-    for name in "$@"; do
-        [[ "$("$PB" -c "Print :Disabled" "$AGENT_DIR/$name.plist" 2>/dev/null)" == "true" ]] || echo "$name"
+    local job
+    for job in "$@"; do
+        [[ "$("$PB" -c "Print :Disabled" "/System/Library/$job.plist" 2>/dev/null)" == "true" ]] || echo "$job"
     done
 }
 
-present=$(agents)
-debug "agents present: [$(echo $present)]"
+present=$(jobs)
+debug "jobs present: [$(echo $present)]"
 if [[ -z "$present" ]]; then
-    say "error: no Screen Time agents found in $AGENT_DIR" >&2
+    say "error: no Screen Time or Family Controls jobs found in /System/Library" >&2
     exit 1
 fi
-for name in $present; do
-    debug "$name -> Disabled=$("$PB" -c "Print :Disabled" "$AGENT_DIR/$name.plist" 2>/dev/null || echo '<unset>') label=$("$PB" -c "Print :Label" "$AGENT_DIR/$name.plist" 2>/dev/null || echo '<none>')"
+for job in $present; do
+    debug "$job -> Disabled=$("$PB" -c "Print :Disabled" "/System/Library/$job.plist" 2>/dev/null || echo '<unset>')"
 done
 
 todo=$(unpatched $present)
@@ -130,24 +147,24 @@ fi
 debug "mounted: $(mount | awk -v m="$MNT" '$0 ~ m {print; exit}')"
 
 patched=0
-for agent in $todo; do
-    target="$MNT/System/Library/LaunchAgents/$agent.plist"
+for job in $todo; do
+    target="$MNT/System/Library/$job.plist"
     # Guards against resolving a different volume than the booted one.
     if [[ ! -f "$target" ]]; then
-        say "error: $agent.plist is in the live system but missing on $SYSTEM_DEV" >&2
+        say "error: $job.plist is in the live system but missing on $SYSTEM_DEV" >&2
         exit 1
     fi
-    debug "$agent: writing Disabled=true -> $target"
+    debug "$job: writing Disabled=true -> $target"
     if ! { "$PB" -c "Add :Disabled bool true" "$target" 2>/dev/null \
            || "$PB" -c "Set :Disabled true" "$target"; }; then
-        say "error: could not write Disabled=true to $agent.plist" >&2
+        say "error: could not write Disabled=true to $job.plist" >&2
         exit 1
     fi
     if [[ "$("$PB" -c "Print :Disabled" "$target" 2>/dev/null)" != "true" ]]; then
-        say "error: $agent.plist did not accept Disabled=true" >&2
+        say "error: $job.plist did not accept Disabled=true" >&2
         exit 1
     fi
-    debug "$agent: read back Disabled=$("$PB" -c "Print :Disabled" "$target")"
+    debug "$job: read back Disabled=$("$PB" -c "Print :Disabled" "$target")"
     patched=$((patched + 1))
 done
 
@@ -169,4 +186,4 @@ if ! bless --mount "$MNT" --bootefi --create-snapshot; then
 fi
 debug "snapshots on $SYSTEM_DEV: $(diskutil apfs listSnapshots "$SYSTEM_DEV" 2>&1 | tr '\n' ';')"
 
-say "patched $patched agent(s); new boot snapshot sealed -- reboot once to boot it"
+say "patched $patched job(s); new boot snapshot sealed -- reboot once to boot it"

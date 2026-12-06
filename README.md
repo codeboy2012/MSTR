@@ -2,11 +2,12 @@
 
 Permanently remove Screen Time from macOS 15 (Sequoia), 26 (Tahoe) and 27 (Golden Gate).
 
-Screen Time is not one setting — it is three background agents. Turning it off in
-Settings (on releases that still have the toggle) only hides the dashboard: the
-agents keep launching, keep writing usage to `knowledgeC.db` and the
-`RMAdminStore` databases, and keep syncing to iCloud. MSTR stops the agents from
-ever launching, so nothing is collected in the first place.
+Screen Time is not one setting — it is a set of background agents, and the same
+machinery drives Family Controls. Turning Screen Time off in Settings (on
+releases that still have the toggle) only hides the dashboard: the agents keep
+launching, keep writing usage to `knowledgeC.db` and the `RMAdminStore`
+databases, and keep syncing to iCloud. MSTR stops them from ever launching, so
+nothing is collected and nothing is enforced.
 
 The idea and the mechanism come from
 **[jasonzli-DEV/Screentime-Remover](https://github.com/jasonzli-DEV/Screentime-Remover)**.
@@ -169,13 +170,24 @@ both stdout and stderr at.
 
 ## How it works
 
-Three LaunchAgents on the System volume drive Screen Time:
+Eight launchd jobs drive Screen Time and Family Controls. All live on the
+System volume:
 
-| Agent | Job |
-|-------|-----|
-| `com.apple.ScreenTimeAgent` | Core engine + iCloud sync |
-| `com.apple.ScreenTimeSettingsAgent` | Settings / enforcement |
-| `com.apple.UsageTrackingAgent` | Writes app & web usage to local databases |
+| Job | Directory | What it does |
+|-----|-----------|--------------|
+| `com.apple.ScreenTimeAgent` | LaunchAgents | Core engine + iCloud sync |
+| `com.apple.ScreenTimeSettingsAgent` | LaunchAgents | Settings / enforcement |
+| `com.apple.UsageTrackingAgent` | LaunchAgents | Writes app & web usage to local databases |
+| `com.apple.familycontrols` | LaunchDaemons | `parentalcontrolsd`, the Family Controls daemon |
+| `com.apple.FamilyControlsAgent` | LaunchAgents | Family Controls agent |
+| `com.apple.familycontrols.useragent` | LaunchAgents | Per-user family controls agent |
+| `com.apple.familynotificationd` | LaunchAgents | Screen Time ask/approval notifications |
+| `com.apple.ManagedSettingsAgent` | LaunchAgents | Enforces managed settings (limits, restrictions) |
+
+`com.apple.familycircled` is deliberately **not** touched: that is iCloud Family
+Sharing (purchases, shared subscriptions), not parental controls. Disabling
+`ManagedSettingsAgent` also stops managed-settings restrictions from being
+enforced — there are none on this Mac (no MDM, no configuration profiles).
 
 macOS reads each plist at boot; `Disabled=true` means the agent never starts. But
 those plists sit inside the sealed snapshot, so the patch script:
@@ -184,8 +196,9 @@ those plists sit inside the sealed snapshot, so the patch script:
    `diskNsM` numbers shift between boots, so they are never hardcoded.
 2. Mounts it read-write at a temp mountpoint (the booted `/` is the snapshot and
    cannot be written).
-3. Writes `Disabled=true` into each agent plist that is present, and reads it
-   back to confirm.
+3. Writes `Disabled=true` into each job plist that is present, in
+   `/System/Library/LaunchAgents` and `/System/Library/LaunchDaemons`, and reads
+   it back to confirm.
 4. Runs `bless --mount … --bootefi --create-snapshot` to seal a new boot snapshot
    and make it the one to boot.
 
