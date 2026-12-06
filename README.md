@@ -61,6 +61,11 @@ means turning off two protections first. Do this once:
    csrutil authenticated-root disable
    ```
 
+   On Apple Silicon, open **Utilities → Startup Security Utility** and set
+   **Reduced Security** first: `csrutil` refuses to disable SIP otherwise,
+   because turning SIP off puts an Apple Silicon Mac into Permissive Security and
+   that downgrade has to be acknowledged from Recovery.
+
 3. **Reboot** back into macOS and run the installer.
 
 The installer cannot do steps 1–2 itself: `csrutil` only accepts those commands
@@ -201,7 +206,7 @@ control over telemetry. Make that trade deliberately.**
 
 | macOS | Status |
 |-------|--------|
-| 26 (Tahoe) | Tested: macOS 26.7.3 (build 25G342). |
+| 26 (Tahoe) | Tested on Intel: macOS 26.7.3 (build 25G342). The Apple Silicon path is documented below; this repo hasn't been run on an M-series Mac. |
 | 15 (Sequoia) | Supported by design: same sealed System volume, same three agent names. The old Screen Time toggle still exists on 15, so this is optional there. |
 | 27 | Expected to work: nothing is keyed to a build number. Not tested — there is no release to test on. |
 | 11–14 | Same mechanism, untested here. |
@@ -215,6 +220,14 @@ What makes that portable rather than a guess:
   script fails loudly ("no Screen Time agents found") rather than disabling a
   look-alike plist Apple didn't intend.
 - **The System volume is found by APFS role**, never by a fixed `diskNsM`.
+- **`bless --mount … --create-snapshot` is the cross-architecture form.**
+  `--folder` only works for external disks on Apple Silicon, so it is never used;
+  `--setBoot --create-snapshot` is the documented Apple Silicon variant and is
+  retried automatically if `--bootefi` is rejected.
+- **No architecture-specific code.** Same volume lookup, same mount, same mount
+  options, same paths on Intel and Apple Silicon; the scripts never branch on
+  `uname -m`. They are also plain `/bin/bash` 3.2 and BSD `awk`, which is what
+  both architectures ship.
 - **The installer holds no copy of the agent list** — it asks the patch script
   (`--check`), so the two files cannot drift apart on what "patched" means.
 

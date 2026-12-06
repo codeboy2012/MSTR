@@ -92,7 +92,9 @@ if [[ "$sip_ok" -eq 0 || "$arv_ok" -eq 0 ]]; then
 
     1. System Settings > Privacy & Security > FileVault > Turn Off
        (Authenticated Root cannot be disabled while FileVault is on)
-    2. Shut down, hold the power button, choose Options, open Terminal:
+    2. Shut down, hold the power button, choose Options. On Apple Silicon open
+       Utilities > Startup Security Utility > Reduced Security first, then
+       Terminal:
            csrutil disable
            csrutil authenticated-root disable
     3. Reboot back into macOS, then run this installer again.

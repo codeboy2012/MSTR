@@ -113,11 +113,16 @@ done
 
 sync
 
-# Seal a new snapshot and mark it as the boot snapshot. This is the step that
-# fails if Authenticated Root is still enabled.
+# Seal a new snapshot and set it as the boot snapshot. --mount is the form that
+# works on both Intel and Apple Silicon (--folder is external-disk-only on Apple
+# Silicon, so it is never used). --bootefi is harmless where it does not apply,
+# but older Apple Silicon builds reject it, so retry with --setBoot.
 if ! bless --mount "$MNT" --bootefi --create-snapshot; then
-    say "error: 'bless --create-snapshot' failed -- Authenticated Root must be disabled" >&2
-    exit 1
+    say "bless --bootefi failed; retrying with --setBoot"
+    if ! bless --mount "$MNT" --setBoot --create-snapshot; then
+        say "error: could not seal a new snapshot -- Authenticated Root must be disabled" >&2
+        exit 1
+    fi
 fi
 
 say "patched $patched agent(s); new boot snapshot sealed -- reboot once to boot it"
