@@ -13,7 +13,13 @@
 # detects what is still on, prints the exact steps, and exits. It never reboots
 # your Mac -- it tells you when a reboot is needed instead.
 #
+# On an interactive first run it asks what to disable -- Screen Time + Family
+# Controls (default), Family Controls only, or Screen Time only -- and saves the
+# answer so the boot daemon re-applies the same choice after updates. Later runs
+# reuse the saved choice instead of asking again.
+#
 # Flags (all optional, none change what a plain run installs):
+#   --scope=all|screentime|family   skip the question and pick directly.
 #   --check    read-only readiness report, no changes. Exit 0 = already
 #              applied, 1 = can be applied, 2 = blocked by a prerequisite.
 #              Works without root.
@@ -31,7 +37,7 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-VERSION="1.2.0"
+VERSION="1.3.0"
 # safe.directory only for this one path: as root, git otherwise refuses a
 # user-owned repo with "dubious ownership" and the stamp would read "unknown".
 COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -39,6 +45,7 @@ COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 
 SCRIPT_DEST="/Library/Scripts/disable-screentime.sh"
 DAEMON_DEST="/Library/LaunchDaemons/com.disable-screentime.plist"
 DAEMON_LABEL="com.disable-screentime"
+SCOPE_FILE="/Library/Preferences/com.disable-screentime.scope"
 
 red()   { printf '\033[31m%s\033[0m\n' "$1"; }
 green() { printf '\033[32m%s\033[0m\n' "$1"; }
@@ -52,22 +59,68 @@ plain() { printf '%s\n' "$1"; }
 debug=0
 check_only=0
 show_version=0
+scope=""
 for arg in "$@"; do
     case "$arg" in
         --debug)   debug=1 ;;
         --check)   check_only=1 ;;
         --version) show_version=1 ;;
+        --scope=*) scope=${arg#--scope=} ;;
         *)
             red "Unknown option: $arg"
-            echo "usage: sudo bash $0 [--debug] [--check] [--version]"
+            echo "usage: sudo bash $0 [--debug] [--check] [--version] [--scope=all|screentime|family]"
             exit 1
             ;;
     esac
 done
+case "$scope" in
+    ""|all|screentime|family) ;;
+    *) red "Invalid scope: $scope (use all, screentime or family)"; exit 1 ;;
+esac
 
 debug() { # magenta, stderr, always exits 0 so set -e never sees it
     [[ "$debug" -eq 1 ]] && printf '\033[35m[debug]\033[0m %s\n' "$*" >&2
     return 0
+}
+
+# --scope wins; otherwise the saved choice; otherwise ask once (only with a
+# terminal attached and $1 = 1), else default to everything.
+resolve_scope() {
+    local answer
+    if [[ -n "$scope" ]]; then return; fi
+    if [[ -r "$SCOPE_FILE" ]]; then
+        scope=$(tr -d '[:space:]' < "$SCOPE_FILE" 2>/dev/null || true)
+    fi
+    case "$scope" in
+        all|screentime|family) return ;;
+        *) scope="" ;;
+    esac
+    if [[ "$1" -eq 1 && -t 0 ]]; then
+        echo
+        echo "What should MSTR disable?"
+        echo "  1) Screen Time + Family Controls   (default)"
+        echo "  2) Family Controls only"
+        echo "  3) Screen Time only"
+        printf 'Choose 1-3 [1]: '
+        read -r answer || answer=""
+        case "${answer:-1}" in
+            1) scope=all ;;
+            2) scope=family ;;
+            3) scope=screentime ;;
+            *) red "Unrecognised choice, using the default."; scope=all ;;
+        esac
+        echo
+    else
+        scope=all
+    fi
+}
+
+scope_label() {
+    case "$scope" in
+        all)        echo "Screen Time + Family Controls" ;;
+        screentime) echo "Screen Time only" ;;
+        family)     echo "Family Controls only" ;;
+    esac
 }
 
 if [[ "$debug" -eq 1 ]]; then
@@ -122,8 +175,10 @@ debug "boot volume: $(mount | awk '$3 == "/"')"
 # ---------------------------------------------------------------------------
 if [[ "$check_only" -eq 1 ]]; then
     result=1
+    resolve_scope 0
     printf 'MSTR installer %s (commit %s)\n' "$VERSION" "$COMMIT"
     echo "  macOS $os_version ($(uname -m))"
+    echo "  scope: $(scope_label)"
 
     if [[ "$os_major" -ge 11 ]]; then
         green "  [ok] macOS version supported"
@@ -150,7 +205,7 @@ if [[ "$check_only" -eq 1 ]]; then
     fi
 
     # Ask this clone's patch script; it reads the live system and changes nothing.
-    if bash "$SRC_DIR/lib/disable-screentime.sh" --check >/dev/null 2>&1; then
+    if bash "$SRC_DIR/lib/disable-screentime.sh" --check --scope="$scope" >/dev/null 2>&1; then
         patched=1
         green "  [ok] patch: applied in the running snapshot"
     else
@@ -247,6 +302,10 @@ green "  [ok] SIP filesystem protections: disabled"
 green "  [ok] Authenticated Root: disabled"
 dim  "  [..] macOS $os_version ($(uname -m))"
 
+# Ask before anything is installed or patched.
+resolve_scope 1
+dim "  [..] scope: $(scope_label)"
+
 # ---------------------------------------------------------------------------
 # 3. Install / refresh the patch script and the daemon
 # ---------------------------------------------------------------------------
@@ -267,6 +326,17 @@ install_file() {   # src dest mode
 
 install_file "$SRC_DIR/lib/disable-screentime.sh"        "$SCRIPT_DEST" 755
 install_file "$SRC_DIR/lib/com.disable-screentime.plist" "$DAEMON_DEST" 644
+
+# Remember the choice: the daemon reads this to re-apply the same scope.
+if [[ -r "$SCOPE_FILE" ]] && [[ "$(tr -d '[:space:]' < "$SCOPE_FILE")" == "$scope" ]]; then
+    green "  [ok] scope remembered: $(scope_label)"
+else
+    printf '%s\n' "$scope" > "$SCOPE_FILE.tmp"
+    chmod 644 "$SCOPE_FILE.tmp"
+    chown root:wheel "$SCOPE_FILE.tmp"
+    mv "$SCOPE_FILE.tmp" "$SCOPE_FILE"
+    green "  [ok] scope saved: $(scope_label)"
+fi
 debug "after:  $(shasum -a 256 "$SCRIPT_DEST" "$DAEMON_DEST" 2>/dev/null | tr '\n' ' ' || true)"
 debug "source: $(shasum -a 256 "$SRC_DIR/lib/disable-screentime.sh" "$SRC_DIR/lib/com.disable-screentime.plist" | tr '\n' ' ')"
 
@@ -278,13 +348,13 @@ blue "==> Applying patch to the System volume"
 # Ask the patch script itself, so this file holds no copy of the agent list and
 # the two can never disagree about what "patched" means.
 patched=1
-bash "$SCRIPT_DEST" --check >/dev/null 2>&1 || patched=0
+bash "$SCRIPT_DEST" --check --scope="$scope" >/dev/null 2>&1 || patched=0
 debug "--check says patched=$patched"
 
 # Forward the debug flag so the mount, the plist writes and bless are traced too.
 patch_flag=""
 [[ "$debug" -eq 1 ]] && patch_flag="--debug"
-if ! bash "$SCRIPT_DEST" $patch_flag; then
+if ! bash "$SCRIPT_DEST" $patch_flag --scope="$scope"; then
     red "  [fail] patching failed -- see the messages above"
     exit 1
 fi

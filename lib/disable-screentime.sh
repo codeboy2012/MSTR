@@ -2,24 +2,27 @@
 #
 # disable-screentime.sh
 #
-# Adds `Disabled=true` to the Screen Time and Family Controls launchd jobs on
+# Adds `Disabled=true` to the Screen Time and/or Family Controls launchd jobs on
 # the sealed System volume, then re-seals a new boot snapshot with `bless`.
 # macOS boots from that snapshot, so the jobs never launch.
 #
 # Installed to /Library/Scripts and run on every boot by the LaunchDaemon so
 # the patch is re-applied after macOS updates (which ship a fresh, unpatched
-# System volume).
+# System volume). Without --scope it reads the scope the installer saved, so the
+# daemon keeps re-applying the same choice.
 #
 # Requires: macOS 11+ (sealed System volume), SIP disabled and Authenticated
 # Root disabled -- --create-snapshot needs both off.
 #
-# Usage: disable-screentime.sh [--check] [--debug]
-#   --check  report state only: exit 0 = patched, 1 = patch still needed.
-#            The installer uses this so both files share one rule for what
-#            counts as patched; they cannot drift apart.
-#   --debug  print everything that decides each step: which jobs were found,
-#            every plist value, the resolved System volume, the mount, the exact
-#            bless invocation, and a shell trace (set -x). Goes to stderr.
+# Usage: disable-screentime.sh [--check] [--debug] [--scope=all|screentime|family]
+#   --scope   what to disable. all = Screen Time + Family Controls (default),
+#             screentime = Screen Time jobs only, family = Family Controls only.
+#   --check   report state only: exit 0 = patched, 1 = patch still needed.
+#             The installer uses this so both files share one rule for what
+#             counts as patched; they cannot drift apart.
+#   --debug   print everything that decides each step: which jobs were found,
+#             every plist value, the resolved System volume, the mount, the exact
+#             bless invocation, and a shell trace (set -x). Goes to stderr.
 #
 # Exit codes: 0 = done (patched now, or already patched), 1 = error.
 
@@ -27,6 +30,7 @@ set -uo pipefail
 
 AGENT_DIR=/System/Library/LaunchAgents
 DAEMON_DIR=/System/Library/LaunchDaemons
+SCOPE_FILE=/Library/Preferences/com.disable-screentime.scope
 PB=/usr/libexec/PlistBuddy
 
 # Screen Time: dashboard, enforcement, and the usage database writer.
@@ -48,16 +52,33 @@ say() { echo "disable-screentime: $*"; }
 
 check=0
 debug_enabled=0
+scope=""
 for arg in "$@"; do
     case "$arg" in
         --check) check=1 ;;
         --debug) debug_enabled=1 ;;
+        --scope=*) scope=${arg#--scope=} ;;
         *)
-            say "error: unknown option '$arg' (use --check or --debug)" >&2
+            say "error: unknown option '$arg' (use --check, --debug, --scope=...)" >&2
             exit 1
             ;;
     esac
 done
+
+# No --scope: reuse the installer's saved choice, else everything.
+if [[ -z "$scope" && -r "$SCOPE_FILE" ]]; then
+    scope=$(tr -d '[:space:]' < "$SCOPE_FILE")
+fi
+case "$scope" in
+    all|screentime|family) ;;
+    *) scope=all ;;
+esac
+
+case "$scope" in
+    all)        AGENT_JOBS="$SCREEN_AGENTS $FAMILY_AGENTS"; DAEMON_JOBS="$FAMILY_DAEMONS" ;;
+    screentime) AGENT_JOBS="$SCREEN_AGENTS";                DAEMON_JOBS="" ;;
+    family)     AGENT_JOBS="$FAMILY_AGENTS";                DAEMON_JOBS="$FAMILY_DAEMONS" ;;
+esac
 
 debug() { # magenta, stderr, always exits 0 so the caller's status is unaffected
     [[ "$debug_enabled" -eq 1 ]] && printf '\033[35m[debug]\033[0m %s\n' "$*" >&2
@@ -68,17 +89,17 @@ if [[ "$debug_enabled" -eq 1 ]]; then
     PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
     set -x
 fi
-debug "args=[$*] shell=$BASH_VERSION uid=$(id -u)"
+debug "args=[$*] scope=$scope shell=$BASH_VERSION uid=$(id -u)"
 
 # Jobs this macOS actually ships, as "<dir>/<name>" relative to /System/Library.
 # A release that drops or renames one is handled by skipping it -- no globbing
 # for look-alike plists, so nothing Apple didn't mean gets disabled.
 jobs() {
     local name
-    for name in $SCREEN_AGENTS $FAMILY_AGENTS; do
+    for name in $AGENT_JOBS; do
         [[ -f "$AGENT_DIR/$name.plist" ]] && echo "LaunchAgents/$name"
     done
-    for name in $FAMILY_DAEMONS; do
+    for name in $DAEMON_JOBS; do
         [[ -f "$DAEMON_DIR/$name.plist" ]] && echo "LaunchDaemons/$name"
     done
 }
@@ -92,9 +113,9 @@ unpatched() {
 }
 
 present=$(jobs)
-debug "jobs present: [$(echo $present)]"
+debug "jobs present [$scope]: [$(echo $present)]"
 if [[ -z "$present" ]]; then
-    say "error: no Screen Time or Family Controls jobs found in /System/Library" >&2
+    say "error: no jobs found for scope '$scope' in /System/Library" >&2
     exit 1
 fi
 for job in $present; do
@@ -110,7 +131,7 @@ if [[ "$check" -eq 1 ]]; then
 fi
 
 if [[ -z "$todo" ]]; then
-    say "already patched in the running snapshot; nothing to do (no reboot needed)"
+    say "already patched in the running snapshot; nothing to do [$scope] (no reboot needed)"
     exit 0
 fi
 
@@ -186,4 +207,4 @@ if ! bless --mount "$MNT" --bootefi --create-snapshot; then
 fi
 debug "snapshots on $SYSTEM_DEV: $(diskutil apfs listSnapshots "$SYSTEM_DEV" 2>&1 | tr '\n' ';')"
 
-say "patched $patched job(s); new boot snapshot sealed -- reboot once to boot it"
+say "patched $patched job(s) [$scope]; new boot snapshot sealed -- reboot once to boot it"

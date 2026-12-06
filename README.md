@@ -44,6 +44,32 @@ access (on the Mac this was pushed from, the keychain already has them).
 Re-running it is always safe: on a patched machine it changes nothing and says
 so.
 
+### Choosing what to disable
+
+On an interactive first run it asks before touching anything:
+
+```
+What should MSTR disable?
+  1) Screen Time + Family Controls   (default)
+  2) Family Controls only
+  3) Screen Time only
+Choose 1-3 [1]:
+```
+
+The answer is saved to `/Library/Preferences/com.disable-screentime.scope`, so
+the boot daemon re-applies that same choice after macOS updates and later runs
+don't ask again. Non-interactive runs (`</dev/null`, CI) default to everything.
+`--scope=all|screentime|family` answers the question on the command line, or
+changes the choice later:
+
+```bash
+sudo bash install.sh --scope=family
+```
+
+One thing to be clear about: narrowing the scope later does **not** re-enable
+what was already disabled. The patch only ever sets `Disabled=true`; turning a
+job back on means reinstalling macOS (a fresh sealed System volume).
+
 ---
 
 ## Requirements
@@ -173,16 +199,16 @@ both stdout and stderr at.
 Eight launchd jobs drive Screen Time and Family Controls. All live on the
 System volume:
 
-| Job | Directory | What it does |
-|-----|-----------|--------------|
-| `com.apple.ScreenTimeAgent` | LaunchAgents | Core engine + iCloud sync |
-| `com.apple.ScreenTimeSettingsAgent` | LaunchAgents | Settings / enforcement |
-| `com.apple.UsageTrackingAgent` | LaunchAgents | Writes app & web usage to local databases |
-| `com.apple.familycontrols` | LaunchDaemons | `parentalcontrolsd`, the Family Controls daemon |
-| `com.apple.FamilyControlsAgent` | LaunchAgents | Family Controls agent |
-| `com.apple.familycontrols.useragent` | LaunchAgents | Per-user family controls agent |
-| `com.apple.familynotificationd` | LaunchAgents | Screen Time ask/approval notifications |
-| `com.apple.ManagedSettingsAgent` | LaunchAgents | Enforces managed settings (limits, restrictions) |
+| Job | Directory | What disabling it stops | In scope |
+|-----|-----------|-------------------------|----------|
+| `com.apple.ScreenTimeAgent` | LaunchAgents | Screen Time itself: the dashboard, activity collection, iCloud sync | Screen Time |
+| `com.apple.ScreenTimeSettingsAgent` | LaunchAgents | Screen Time settings and enforcement | Screen Time |
+| `com.apple.UsageTrackingAgent` | LaunchAgents | Writing app/web usage into `knowledgeC.db` and the `RMAdminStore` databases | Screen Time |
+| `com.apple.familycontrols` | LaunchDaemons | `parentalcontrolsd`, the Family Controls daemon behind child accounts | Family Controls |
+| `com.apple.FamilyControlsAgent` | LaunchAgents | The Family Controls agent: parental restrictions, approvals, request handling | Family Controls |
+| `com.apple.familycontrols.useragent` | LaunchAgents | The per-user family agent, i.e. family Screen Time features in your session | Family Controls |
+| `com.apple.familynotificationd` | LaunchAgents | "Ask for more time" / approval notifications | Family Controls |
+| `com.apple.ManagedSettingsAgent` | LaunchAgents | Enforcement of managed settings: Screen Time limits and MDM restrictions | Family Controls |
 
 `com.apple.familycircled` is deliberately **not** touched: that is iCloud Family
 Sharing (purchases, shared subscriptions), not parental controls. Disabling
