@@ -115,6 +115,17 @@ launchctl print system/com.disable-screentime | grep -E 'state|last exit'
 The patch script also answers on its own: `bash /Library/Scripts/disable-screentime.sh --check`
 exits `0` when the patch is in place, `1` when it is not.
 
+Or ask the installer for a full readiness report — read-only, no root, changes
+nothing:
+
+```bash
+bash install.sh --check      # 0 = already applied, 1 = can be applied, 2 = blocked
+bash install.sh --version    # version and git commit of this clone
+```
+
+Every run also prints its version and commit, so a stale clone is visible
+instead of silently behaving like an older version.
+
 ---
 
 ## Debugging

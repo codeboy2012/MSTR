@@ -2,7 +2,7 @@
 #
 # MSTR installer -- one command, idempotent.
 #
-#     sudo bash install.sh [--debug]
+#     sudo bash install.sh [--debug] [--check] [--version]
 #
 # Does everything it can in one run: checks the two macOS prerequisites,
 # installs or refreshes the patch script and the boot daemon, applies the patch
@@ -13,16 +13,28 @@
 # detects what is still on, prints the exact steps, and exits. It never reboots
 # your Mac -- it tells you when a reboot is needed instead.
 #
-# --debug prints everything that decides each step: the raw csrutil, fdesetup,
-# sw_vers and diskutil output, every agent plist value, hashes of the files it
-# installed, launchd state, plus a shell trace (set -x) of this script and of the
-# patch script it calls. Traces go to stderr; nothing is hidden or skipped.
+# Flags (all optional, none change what a plain run installs):
+#   --check    read-only readiness report, no changes. Exit 0 = already
+#              applied, 1 = can be applied, 2 = blocked by a prerequisite.
+#              Works without root.
+#   --version  print this clone's version and commit and exit. No root needed.
+#   --debug    print everything that decides each step (raw csrutil, fdesetup,
+#              diskutil output, plist values, file hashes, launchd state) plus a
+#              shell trace of this script and the patch script. Goes to stderr.
+#
+# The version line on every run includes the git commit this clone is at, so a
+# stale clone is visible instead of silently behaving like an older version.
 #
 # Exit codes: 0 = done (patched now or already patched), 1 = something failed.
 
 set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+VERSION="1.2.0"
+# safe.directory only for this one path: as root, git otherwise refuses a
+# user-owned repo with "dubious ownership" and the stamp would read "unknown".
+COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
 SCRIPT_DEST="/Library/Scripts/disable-screentime.sh"
 DAEMON_DEST="/Library/LaunchDaemons/com.disable-screentime.plist"
@@ -32,17 +44,22 @@ red()   { printf '\033[31m%s\033[0m\n' "$1"; }
 green() { printf '\033[32m%s\033[0m\n' "$1"; }
 blue()  { printf '\033[34m%s\033[0m\n' "$1"; }
 dim()   { printf '\033[2m%s\033[0m\n' "$1"; }
+plain() { printf '%s\n' "$1"; }
 
 # ---------------------------------------------------------------------------
 # 0. Options
 # ---------------------------------------------------------------------------
 debug=0
+check_only=0
+show_version=0
 for arg in "$@"; do
     case "$arg" in
-        --debug) debug=1 ;;
+        --debug)   debug=1 ;;
+        --check)   check_only=1 ;;
+        --version) show_version=1 ;;
         *)
             red "Unknown option: $arg"
-            echo "usage: sudo bash $0 [--debug]"
+            echo "usage: sudo bash $0 [--debug] [--check] [--version]"
             exit 1
             ;;
     esac
@@ -57,31 +74,20 @@ if [[ "$debug" -eq 1 ]]; then
     PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
     set -x
 fi
-debug "args=[$*] shell=$BASH_VERSION uid=$(id -u) src=$SRC_DIR"
+debug "args=[$*] version=$VERSION commit=$COMMIT shell=$BASH_VERSION uid=$(id -u) src=$SRC_DIR"
 
-# ---------------------------------------------------------------------------
-# 1. Root
-# ---------------------------------------------------------------------------
-if [[ "$(id -u)" -ne 0 ]]; then
-    red "Run as root: sudo bash $0"
-    exit 1
+if [[ "$show_version" -eq 1 ]]; then
+    plain "MSTR installer $VERSION (commit $COMMIT)"
+    plain "source: $SRC_DIR"
+    exit 0
 fi
 
 # ---------------------------------------------------------------------------
-# 2. Prerequisites
+# State read once, no root needed (also used by --check)
 # ---------------------------------------------------------------------------
-blue "==> Checking prerequisites"
-
-# The sealed System volume starts at Big Sur. Anything older is a different
-# mechanism entirely, so refuse rather than fail halfway through.
 os_version=$(sw_vers -productVersion)
 os_major=${os_version%%.*}
 debug "os=$(sw_vers -productName) $os_version build=$(sw_vers -buildVersion) arch=$(uname -m)"
-if [[ "$os_major" -lt 11 ]]; then
-    red "  [fail] macOS $os_version is too old: this patch reseals the sealed System"
-    red "         volume, which starts at Big Sur (11). macOS 15, 26 and 27 are supported."
-    exit 1
-fi
 
 sip_status="$(csrutil status 2>/dev/null || true)"
 sip_ok=0
@@ -105,14 +111,114 @@ elif [[ -z "$arv_status" ]]; then
     arv_ok=1   # command not present on older macOS: nothing to disable
 fi
 debug "csrutil authenticated-root status -> $(tr '\n' ';' <<<"$arv_status") | arv_ok=$arv_ok"
+
+fv_off=1
+fdesetup status 2>/dev/null | grep -q 'FileVault is Off' || fv_off=0
 debug "fdesetup status -> $(fdesetup status 2>&1 | tr '\n' ';')"
 debug "boot volume: $(mount | awk '$3 == "/"')"
+
+# ---------------------------------------------------------------------------
+# --check: read-only readiness report, no changes, no root needed
+# ---------------------------------------------------------------------------
+if [[ "$check_only" -eq 1 ]]; then
+    result=1
+    printf 'MSTR installer %s (commit %s)\n' "$VERSION" "$COMMIT"
+    echo "  macOS $os_version ($(uname -m))"
+
+    if [[ "$os_major" -ge 11 ]]; then
+        green "  [ok] macOS version supported"
+    else
+        red "  [!!] macOS $os_version is too old (this needs 11 or later)"
+        result=2
+    fi
+    if [[ "$sip_ok" -eq 1 ]]; then
+        green "  [ok] SIP filesystem protections: disabled"
+    else
+        red "  [!!] SIP is still protecting the System volume"
+        result=2
+    fi
+    if [[ "$arv_ok" -eq 1 ]]; then
+        green "  [ok] Authenticated Root: disabled"
+    else
+        red "  [!!] Authenticated Root is still enabled"
+        result=2
+    fi
+    if [[ "$fv_off" -eq 1 ]]; then
+        green "  [ok] FileVault: off"
+    else
+        red "  [!!] FileVault: on -- Authenticated Root cannot be disabled until it is off"
+    fi
+
+    # Ask this clone's patch script; it reads the live system and changes nothing.
+    if bash "$SRC_DIR/lib/disable-screentime.sh" --check >/dev/null 2>&1; then
+        patched=1
+        green "  [ok] patch: applied in the running snapshot"
+    else
+        patched=0
+        dim   "  [..] patch: not applied in the running snapshot"
+    fi
+
+    if [[ -f "$SCRIPT_DEST" && -f "$DAEMON_DEST" ]] \
+       && cmp -s "$SRC_DIR/lib/disable-screentime.sh" "$SCRIPT_DEST" \
+       && cmp -s "$SRC_DIR/lib/com.disable-screentime.plist" "$DAEMON_DEST"; then
+        files_ok=1
+        green "  [ok] installed files: identical to this clone"
+    else
+        files_ok=0
+        dim   "  [..] installed files: missing or older than this clone"
+    fi
+
+    if launchctl print "system/$DAEMON_LABEL" >/dev/null 2>&1; then
+        daemon_ok=1
+        green "  [ok] daemon: loaded ($(launchctl print "system/$DAEMON_LABEL" 2>/dev/null | awk -F' = ' '/last exit code/{print $2; exit}'))"
+    else
+        daemon_ok=0
+        dim   "  [..] daemon: not loaded"
+    fi
+
+    echo
+    if [[ "$result" -eq 2 ]]; then
+        red "Not applicable yet: fix the [!!] lines above, then run: sudo bash $0"
+        echo "(exit 2)"
+    elif [[ "$patched" -eq 1 && "$files_ok" -eq 1 && "$daemon_ok" -eq 1 ]]; then
+        green "Already applied -- nothing to do."
+        echo "(exit 0)"
+        result=0
+    else
+        green "Can be applied."
+        echo "Run: sudo bash $0"
+        echo "(exit 1)"
+    fi
+    exit "$result"
+fi
+
+# ---------------------------------------------------------------------------
+# 1. Root
+# ---------------------------------------------------------------------------
+if [[ "$(id -u)" -ne 0 ]]; then
+    red "Run as root: sudo bash $0"
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# 2. Prerequisites
+# ---------------------------------------------------------------------------
+dim  "MSTR installer $VERSION (commit $COMMIT)"
+blue "==> Checking prerequisites"
+
+# The sealed System volume starts at Big Sur. Anything older is a different
+# mechanism entirely, so refuse rather than fail halfway through.
+if [[ "$os_major" -lt 11 ]]; then
+    red "  [fail] macOS $os_version is too old: this patch reseals the sealed System"
+    red "         volume, which starts at Big Sur (11). macOS 15, 26 and 27 are supported."
+    exit 1
+fi
 
 if [[ "$sip_ok" -eq 0 || "$arv_ok" -eq 0 ]]; then
     [[ "$sip_ok" -eq 1 ]] || red "  [fail] SIP is still protecting the System volume."
     [[ "$arv_ok" -eq 1 ]] || red "  [fail] Authenticated Root is still enabled."
 
-    if ! fdesetup status 2>/dev/null | grep -q 'FileVault is Off'; then
+    if [[ "$fv_off" -eq 0 ]]; then
         red "  [fail] FileVault is on. Authenticated Root cannot be disabled until it is off."
     fi
 
