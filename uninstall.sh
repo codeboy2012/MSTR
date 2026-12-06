@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Screentime-Remover uninstaller
+# MSTR uninstaller
 #
 # Stops the patch from being re-applied: boots out the LaunchDaemon and removes
 # both installed files. Run as root.
@@ -25,7 +25,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
     exit 1
 fi
 
-blue "==> Removing Screentime-Remover"
+blue "==> Removing MSTR"
 launchctl bootout system "$DAEMON_DEST" 2>/dev/null || true
 rm -f "$DAEMON_DEST" "$SCRIPT_DEST"
 green "  [ok] daemon unloaded and files removed"

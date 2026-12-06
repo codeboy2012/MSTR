@@ -118,8 +118,8 @@ install_file() {   # src dest mode
     fi
 }
 
-install_file "$SRC_DIR/disable-screentime.sh"        "$SCRIPT_DEST" 755
-install_file "$SRC_DIR/com.disable-screentime.plist" "$DAEMON_DEST" 644
+install_file "$SRC_DIR/lib/disable-screentime.sh"        "$SCRIPT_DEST" 755
+install_file "$SRC_DIR/lib/com.disable-screentime.plist" "$DAEMON_DEST" 644
 
 # ---------------------------------------------------------------------------
 # 4. Apply the patch. The running snapshot is checked first so the last thing

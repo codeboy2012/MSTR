@@ -1,183 +1,170 @@
-# Screentime-Remover
+# MSTR
 
-Permanently disable Screen Time on macOS 15 (Sequoia), 26 (Tahoe) and 27. On 26
-and 27 Apple removed the UI toggle that used to turn it off; on 15 the toggle is
-still there, but it **only hides the numbers**. See
-[Compatibility](#compatibility).
+Permanently remove Screen Time from macOS 15 (Sequoia), 26 (Tahoe) and 27.
 
-On every supported release the agents keep running, keep writing usage to local
-databases, and keep syncing to iCloud even when the dashboard says Screen Time
-is off. This tool stops the agents from ever launching, so nothing is collected
-in the first place.
+Screen Time is not one setting — it is three background agents. Turning it off in
+Settings (on releases that still have the toggle) only hides the dashboard: the
+agents keep launching, keep writing usage to `knowledgeC.db` and the
+`RMAdminStore` databases, and keep syncing to iCloud. MSTR stops the agents from
+ever launching, so nothing is collected in the first place.
 
-> ⚠️ **This disables System Integrity Protection and Authenticated Root.** Those
-> are real security protections. Read the [Risks](#risks) section before running
+> **⚠️ This requires System Integrity Protection and Authenticated Root to be
+> off.** Those are real security protections. Read [Risks](#risks) before running
 > anything. This is for people who understand and accept that trade-off on their
 > own machine.
 
 ---
 
-## Quick start (one-liner)
-
-This clones the repo and runs the installer. The installer **refuses to do
-anything** unless it's running as root with SIP and Authenticated Root already
-disabled — it checks all three before touching your system.
+## Quick start
 
 ```bash
-git clone https://github.com/jasonzli-DEV/Screentime-Remover /tmp/screentime-remover && sudo bash /tmp/screentime-remover/install.sh
+git clone https://github.com/codeboy2012/MSTR /tmp/mstr && sudo bash /tmp/mstr/install.sh
 ```
 
-One command does every step: it checks the prerequisites, installs the patch
-script and the boot daemon, applies the patch **only if the running snapshot
-doesn't already have it**, then loads the daemon. Re-running it is safe -- on an
-already-patched machine it just re-syncs the installed files and reports that
-nothing changed.
+The repository is **private**, so the clone needs credentials for an account with
+access (on the Mac this was pushed from, the keychain already has them).
 
-If the installer stops and tells you SIP or Authenticated Root is still on,
-follow [Prerequisites](#prerequisites) first, then run it again.
+`install.sh` is the only command you run. One pass:
+
+1. Checks the two prerequisites — SIP filesystem protections off, Authenticated
+   Root off — and stops with exact Recovery instructions if either is back on.
+2. Installs `lib/disable-screentime.sh` to `/Library/Scripts/` and
+   `lib/com.disable-screentime.plist` to `/Library/LaunchDaemons/` (skipping any
+   file that is already identical).
+3. Applies the patch **only if the running snapshot doesn't already have it**.
+4. Loads the boot daemon and confirms it registered.
+5. Tells you whether a reboot is needed. It never reboots for you.
+
+Re-running it is always safe: on a patched machine it changes nothing and says
+so.
 
 ---
 
-## Prerequisites
+## Requirements
 
 Modern Macs boot from a cryptographically **sealed, read-only system snapshot**
-(the Signed System Volume). To edit any system file and have the change survive
-boot, you must:
+(the Signed System Volume). Editing a system file and having it survive boot
+means turning off two protections first. Do this once:
 
-1. **Disable FileVault** (Authenticated Root can't be turned off while FileVault
-   is on).
-   `System Settings → Privacy & Security → FileVault → Turn Off`
-
-2. **Boot into Recovery** — shut down, then hold the power button until you see
-   *"Loading startup options"* → **Options** → **Continue** → **Utilities →
-   Terminal**, and run:
+1. **FileVault off** — `System Settings → Privacy & Security → FileVault → Turn
+   Off`. Authenticated Root cannot be disabled while FileVault is on.
+2. **Recovery** — shut down, hold the power button until *"Loading startup
+   options"*, choose **Options → Continue → Utilities → Terminal**, then:
 
    ```bash
    csrutil disable
    csrutil authenticated-root disable
    ```
 
-3. **Reboot** back into macOS normally.
+3. **Reboot** back into macOS and run the installer.
 
-> The installer cannot do steps 1–2 for you: `csrutil` only accepts `disable`
-> and `authenticated-root disable` from Recovery OS. It will not reboot your
-> Mac either — when it can't finish, it names the missing step, prints the
-> Recovery commands, and exits. When the patch is applied but only a restart is
-> left, it says REBOOT REQUIRED in the output rather than restarting.
+The installer cannot do steps 1–2 itself: `csrutil` only accepts those commands
+from Recovery OS (`"Disable the protection on the machine. Only available in
+Recovery OS."`). It detects what is still on, names the missing step (including
+FileVault), prints the commands, and exits without touching anything.
 
-Now run the [one-liner](#quick-start-one-liner). After it finishes, **reboot
-once** (see [Why a reboot](#why-a-reboot)).
+Keep both protections off. The daemon needs them to re-apply the patch after
+macOS updates.
 
-You can leave SIP and Authenticated Root disabled (required, because the daemon
-needs them to re-apply after updates), or accept that updates will re-enable
-Screen Time if you turn them back on.
+---
+
+## Reboots
+
+`bless --create-snapshot` builds the new sealed snapshot, but macOS only switches
+to it on the next boot, so **one reboot** completes the install. If the installer
+prints `REBOOT REQUIRED`, that reboot is the last step — it says so rather than
+restarting your Mac.
+
+While you are still in the pre-patch session, agents that already launched keep
+running until you reboot; sealing changes what boots next, it cannot kill a
+running process.
+
+**After a macOS update** the machine boots a fresh, unpatched System volume, so
+Screen Time runs during that one boot. The daemon re-patches and re-seals; the
+next reboot is clean again.
+
+---
+
+## Verify
+
+```bash
+# 1. Ask the patched system directly
+for p in com.apple.ScreenTimeAgent com.apple.ScreenTimeSettingsAgent com.apple.UsageTrackingAgent; do
+  printf '%s: ' "$p"
+  /usr/libexec/PlistBuddy -c 'Print :Disabled' "/System/Library/LaunchAgents/$p.plist"
+done
+
+# 2. Nothing should be running
+pgrep -fl 'ScreenTimeAgent|UsageTrackingAgent' || echo "no Screen Time agents running"
+
+# 3. The daemon's own log (empty is normal: it skips when already patched)
+tail -5 /var/log/disable-screentime.log
+launchctl print system/com.disable-screentime | grep -E 'state|last exit'
+```
+
+The patch script also answers on its own: `bash /Library/Scripts/disable-screentime.sh --check`
+exits `0` when the patch is in place, `1` when it is not.
 
 ---
 
 ## How it works
 
-Three pieces of macOS drive Screen Time. All three are LaunchAgents on the
-system volume:
+Three LaunchAgents on the System volume drive Screen Time:
 
 | Agent | Job |
 |-------|-----|
-| `com.apple.ScreenTimeAgent` | Core Screen Time engine + iCloud sync |
+| `com.apple.ScreenTimeAgent` | Core engine + iCloud sync |
 | `com.apple.ScreenTimeSettingsAgent` | Settings / enforcement |
-| `com.apple.UsageTrackingAgent` | Writes app & web usage to local DBs |
+| `com.apple.UsageTrackingAgent` | Writes app & web usage to local databases |
 
-### What *doesn't* work on macOS 27
+macOS reads each plist at boot; `Disabled=true` means the agent never starts. But
+those plists sit inside the sealed snapshot, so the patch script:
 
-A lot of the "obvious" approaches are dead ends on current macOS:
+1. Finds the System APFS volume **by role** (`diskutil apfs list` → `(System)`);
+   `diskNsM` numbers shift between boots, so they are never hardcoded.
+2. Mounts it read-write at a temp mountpoint (the booted `/` is the snapshot and
+   cannot be written).
+3. Writes `Disabled=true` into each agent plist that is present, and reads it
+   back to confirm.
+4. Runs `bless --mount … --bootefi --create-snapshot` to seal a new boot snapshot
+   and make it the one to boot.
 
-- **`launchctl disable`** — silently ignored for these protected services.
-- **`launchctl bootout` / `kill -9`** — the agents are kernel-protected; even
-  root gets `Operation not permitted`.
-- **Editing `disabled.501.plist`** — ignored for protected services while SIP is
-  on, and locking it with `schg` has no effect.
-- **Deleting the local databases** — they live in app-sandboxed containers under
-  `~/Library/Containers`, protected from root, and are simply recreated.
-- **The old Settings toggle** — removed entirely in the Tahoe beta.
+The daemon (`com.disable-screentime`) runs the same script at every boot. It
+checks first and does nothing when the patch is already in place, so it costs
+nothing on a normal start and repairs the patch after an update.
 
-The data also keeps flowing even when the dashboard says it's off: usage is
-written to `knowledgeC.db` and `RMAdminStore-*.sqlite`, and synced to Apple via
-the Alloy/IDS framework through `imagent`. Hiding the UI doesn't stop any of it.
+### What does not work
 
-### What actually works
-
-The only reliable lever is to stop the agents from **launching at all**. macOS
-reads each agent's plist on boot; if the plist has `Disabled=true`, the agent
-never starts.
-
-But those plists live in `/System/Library/LaunchAgents`, on the **sealed,
-read-only system snapshot**. You can't just edit them. So the script:
-
-1. Resolves the **System APFS volume by role** (`diskutil apfs list` →
-   `(System)`). Disk numbers like `disk3s1` shift between boots, so resolving by
-   role is what makes this survive reboots.
-2. Mounts that underlying volume read-write at a temp mountpoint (the booted
-   `/` is the snapshot and can't be written).
-3. Adds `Disabled=true` to all three plists with `PlistBuddy`.
-4. Runs `bless --mount … --bootefi --create-snapshot` to **seal a brand-new boot
-   snapshot** from the edited volume and mark it as the one to boot from.
-
-On the next boot, macOS boots that new snapshot, sees `Disabled=true`, and never
-launches the Screen Time agents. Nothing tracks, nothing stores, nothing syncs.
-
-### Surviving macOS updates
-
-Every macOS update ships a **fresh, unpatched System volume** — so an update
-would bring Screen Time back. To handle that, the installer also drops a
-**LaunchDaemon** (`com.disable-screentime`) that runs the patch script on every
-boot. It cheaply checks whether the live plists already say `Disabled=true`; if
-they do, it does nothing, and if an update reverted them, it re-patches and
-re-seals automatically.
-
-### Why a reboot
-
-`bless --create-snapshot` builds the new sealed snapshot, but macOS only switches
-to it on the next boot — you keep running the *old* snapshot until then. So the
-patch is one reboot away, and **one reboot is enough in both cases**:
-
-- **Installing:** the installer patches the volume and seals the snapshot in the
-  same run, so the very next boot is already the patched one. Screen Time agents
-  never launch in it.
-- **After a macOS update:** the update boots a fresh, unpatched System volume, so
-  that one boot is the exception where Screen Time runs. The daemon patches and
-  re-seals during that boot; the next reboot boots the patched snapshot.
-
-There is no second reboot to do. On a booted patched system the daemon reads
-`Disabled=true`, skips the remount entirely, and seals nothing new.
-
-Two things that are true while you are *still* in the pre-patch session:
-
-- Agents that already launched keep running until you reboot — sealing only
-  changes which snapshot boots next, it can't stop a running process.
-- Nothing new needs to be installed or re-run before rebooting.
+- `launchctl disable` — ignored for these protected services.
+- `launchctl bootout` / `kill -9` — kernel-protected; even root gets
+  `Operation not permitted`.
+- Editing `disabled.501.plist` — ignored while SIP is on.
+- Deleting the databases — sandbox-protected and recreated.
 
 ---
 
-## Files
+## Repository layout
 
-| File | Installed to | Purpose |
+| Path | Installed to | Purpose |
 |------|--------------|---------|
-| `install.sh` | — | One-command installer: preflight checks (root / SIP / Authenticated Root), installs both files, patches only if needed, loads the daemon |
+| `install.sh` | — | Entry point: preflight, install, patch if needed, load daemon |
 | `uninstall.sh` | — | Unloads the daemon and removes the installed files |
-| `disable-screentime.sh` | `/Library/Scripts/` | The patch: edit plists on the System volume, reseal snapshot |
-| `com.disable-screentime.plist` | `/Library/LaunchDaemons/` | Runs the patch on every boot (post-update reapply) |
+| `lib/disable-screentime.sh` | `/Library/Scripts/` | The patch itself (also supports `--check`) |
+| `lib/com.disable-screentime.plist` | `/Library/LaunchDaemons/` | Runs the patch at every boot |
+| `README.md` | — | This file |
 
 ---
 
 ## Uninstall
 
-Same as the installer — clone and run:
-
 ```bash
-git clone https://github.com/jasonzli-DEV/Screentime-Remover /tmp/screentime-remover && sudo bash /tmp/screentime-remover/uninstall.sh
+git clone https://github.com/codeboy2012/MSTR /tmp/mstr && sudo bash /tmp/mstr/uninstall.sh
 ```
 
-That stops the patch from being re-applied. To bring Screen Time back fully,
-also re-seal a clean snapshot — the simplest path is to reinstall/update macOS,
-which ships a fresh sealed System volume. Then, if you want your security
+That stops the patch from being re-applied and removes both installed files. It
+does **not** bring Screen Time back by itself — the currently booted snapshot
+still has the agents disabled. To restore it fully, reinstall or update macOS
+(which ships a fresh sealed System volume). Then, if you want your security
 posture back:
 
 ```bash
@@ -192,21 +179,16 @@ and re-enable FileVault.
 
 ## Risks
 
-This is the honest part. Disabling these protections weakens your Mac:
-
 - **SIP disabled** — system files and protected processes can be modified by any
   root process, including malware. SIP is a major macOS defense; off, you lose it.
 - **Authenticated Root disabled** — the system volume is no longer
-  cryptographically verified at boot. Tampering with system files won't be
-  detected.
-- **FileVault disabled** — your disk is not encrypted at rest. Anyone with
-  physical access to the machine can read its contents. (Apple Silicon still has
-  hardware-backed protections, but it's not the same as FileVault.)
+  cryptographically verified at boot, so tampering is not detected.
+- **FileVault disabled** — the disk is not encrypted at rest. Anyone with
+  physical access can read its contents.
 
-For a desktop or a laptop that never leaves home, many people accept this. For a
-machine you carry around or that holds sensitive data, think carefully. **You're
-trading platform security for control over telemetry. Make that trade
-deliberately.**
+For a machine that never leaves home, many people accept this. For a laptop that
+holds sensitive data, think carefully. **You're trading platform security for
+control over telemetry. Make that trade deliberately.**
 
 ---
 
@@ -214,25 +196,37 @@ deliberately.**
 
 | macOS | Status |
 |-------|--------|
-| 26 (Tahoe) | Tested here: macOS 26.7.3 (build 25G342). |
+| 26 (Tahoe) | Tested: macOS 26.7.3 (build 25G342). |
 | 15 (Sequoia) | Supported by design: same sealed System volume, same three agent names. The old Screen Time toggle still exists on 15, so this is optional there. |
 | 27 | Expected to work: nothing is keyed to a build number. Not tested — there is no release to test on. |
 | 11–14 | Same mechanism, untested here. |
-| 10.x and older | Not supported: there is no sealed System volume to reseal, so the installer refuses up front. |
+| 10.x and older | Not supported: no sealed System volume to reseal. The installer refuses up front. |
 
 What makes that portable rather than a guess:
 
 - **Agents are discovered at run time.** The three known names are used only if
-  that macOS actually ships them, so a release that drops or adds one still
-  works instead of failing on a hardcoded filename. If they were ever *renamed*,
-  the script fails loudly ("no Screen Time agents found") rather than disabling
-  a look-alike plist Apple didn't intend.
-- **The System volume is found by APFS role** (`diskutil apfs list` → `(System)`),
-  never by a fixed `diskNsM`, which shifts between boots.
-- **The installer holds no copy of the agent list.** It asks the patch script
-  (`--check`) whether anything is left to do, so the two files cannot drift
-  apart on which agents count or what "patched" means.
+  that macOS actually ships them, so a release that drops or adds one still works
+  instead of failing on a hardcoded filename. If they were ever *renamed*, the
+  script fails loudly ("no Screen Time agents found") rather than disabling a
+  look-alike plist Apple didn't intend.
+- **The System volume is found by APFS role**, never by a fixed `diskNsM`.
+- **The installer holds no copy of the agent list** — it asks the patch script
+  (`--check`), so the two files cannot drift apart on what "patched" means.
 
 Point releases have changed sealing behaviour before, and Apple can do it again.
-None of this is supported by Apple, and a future release could break it in ways
-that no filename discovery can paper over.
+None of this is supported by Apple.
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+|---------|-------------|
+| `could not mount … read-write` | SIP filesystem protections or Authenticated Root are back on. `csrutil status`, then redo the Recovery steps. |
+| `'bless --create-snapshot' failed` | Authenticated Root is enabled. Disable it in Recovery. |
+| `no Screen Time agents found` | A macOS release renamed or moved the agents. Nothing is touched — open an issue. |
+| `[fail] SIP is still protecting the System volume` | Prerequisites not met; the installer prints the exact Recovery commands. |
+| Screen Time alive for one boot after an update | Expected. The daemon re-sealed during that boot; reboot once more. |
+| Daemon appears to do nothing | Normal on a patched machine: it exits without remounting. `last exit code = 0` in `launchctl print`. |
+
+Logs: `/var/log/disable-screentime.log` (both stdout and stderr of the daemon).
