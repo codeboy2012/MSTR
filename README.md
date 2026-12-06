@@ -208,7 +208,7 @@ control over telemetry. Make that trade deliberately.**
 |-------|--------|
 | 26 (Tahoe) | Tested on Intel: macOS 26.7.3 (build 25G342). The Apple Silicon path is documented below; this repo hasn't been run on an M-series Mac. |
 | 15 (Sequoia) | Supported by design: same sealed System volume, same three agent names. The old Screen Time toggle still exists on 15, so this is optional there. |
-| 27 | Expected to work: nothing is keyed to a build number. Not tested — there is no release to test on. |
+| 27 (Golden Gate) | Expected to work: nothing is keyed to a build number. Not tested — there is no release to test on. |
 | 11–14 | Same mechanism, untested here. |
 | 10.x and older | Not supported: no sealed System volume to reseal. The installer refuses up front. |
 
