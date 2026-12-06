@@ -8,6 +8,11 @@ agents keep launching, keep writing usage to `knowledgeC.db` and the
 `RMAdminStore` databases, and keep syncing to iCloud. MSTR stops the agents from
 ever launching, so nothing is collected in the first place.
 
+The idea and the mechanism come from
+**[jasonzli-DEV/Screentime-Remover](https://github.com/jasonzli-DEV/Screentime-Remover)**.
+This is a private copy of that project with local changes — see
+[Credit and license](#credit-and-license).
+
 > **⚠️ This requires System Integrity Protection and Authenticated Root to be
 > off.** Those are real security protections. Read [Risks](#risks) before running
 > anything. This is for people who understand and accept that trade-off on their
@@ -230,3 +235,32 @@ None of this is supported by Apple.
 | Daemon appears to do nothing | Normal on a patched machine: it exits without remounting. `last exit code = 0` in `launchctl print`. |
 
 Logs: `/var/log/disable-screentime.log` (both stdout and stderr of the daemon).
+
+---
+
+## Credit and license
+
+The idea, the mechanism (edit the Screen Time LaunchAgents on the sealed System
+volume, reseal a snapshot, re-apply from a LaunchDaemon) and the original
+scripts come from
+**[jasonzli-DEV/Screentime-Remover](https://github.com/jasonzli-DEV/Screentime-Remover)**.
+This repository is a private copy of that project with local changes: the
+one-command installer, version-portable agent discovery, the `--check` mode, the
+new layout and these docs.
+
+**License: none.** The upstream project ships no `LICENSE` file, and GitHub
+reports no license for it, so the default applies — the original author keeps
+all rights, and no permission is granted to copy, modify or redistribute the
+code. Nothing here is MIT, GPL or public domain, and this repository does not add
+a license of its own.
+
+So treat it as what it is: a private working copy for my own machine, not a
+release.
+
+- It is private for that reason, not just for tidiness.
+- It grants you no rights the original author didn't grant.
+- If you want to use, fork or share this, go to the original project and ask its
+author for terms first.
+
+If upstream adds a license later, this copy should follow it, and this section
+should be replaced with that license plus a matching `LICENSE` file.
