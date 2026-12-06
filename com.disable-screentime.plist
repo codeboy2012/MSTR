@@ -11,5 +11,9 @@
     </array>
     <key>RunAtLoad</key>
     <true/>
+    <key>StandardOutPath</key>
+    <string>/var/log/disable-screentime.log</string>
+    <key>StandardErrorPath</key>
+    <string>/var/log/disable-screentime.log</string>
 </dict>
 </plist>
