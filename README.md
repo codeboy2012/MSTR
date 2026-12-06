@@ -46,19 +46,20 @@ so.
 
 ### Choosing what to disable
 
-On an interactive first run it asks before touching anything:
+Every interactive run asks before touching anything, with your current choice
+preselected so Enter changes nothing:
 
 ```
 What should MSTR disable?
-  1) Screen Time + Family Controls   (default)
+  1) Screen Time + Family Controls   (current)
   2) Family Controls only
   3) Screen Time only
 Choose 1-3 [1]:
 ```
 
 The answer is saved to `/Library/Preferences/com.disable-screentime.scope`, so
-the boot daemon re-applies that same choice after macOS updates and later runs
-don't ask again. Non-interactive runs (`</dev/null`, CI) default to everything.
+the boot daemon re-applies that same choice after macOS updates. Non-interactive
+runs (`</dev/null`, CI) reuse the saved choice, or everything on a first run.
 `--scope=all|screentime|family` answers the question on the command line, or
 changes the choice later:
 
@@ -264,11 +265,12 @@ Run it from a clone of the repo — the reverse patch lives in `lib/`:
 sudo bash /tmp/mstr/uninstall.sh
 ```
 
-It asks what to bring back first, the same three choices in reverse:
+It asks what to bring back first, the same three choices in reverse, with your
+installed choice preselected:
 
 ```
 What should MSTR re-enable?
-  1) Screen Time + Family Controls   (default)
+  1) Screen Time + Family Controls   (current)
   2) Family Controls only
   3) Screen Time only
 Choose 1-3 [1]:

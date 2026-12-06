@@ -83,36 +83,46 @@ debug() { # magenta, stderr, always exits 0 so set -e never sees it
     return 0
 }
 
-# --scope wins; otherwise the saved choice; otherwise ask once (only with a
-# terminal attached and $1 = 1), else default to everything.
+# --scope wins; otherwise start from the saved choice (or everything) and, with
+# a terminal attached and $1 = 1, ask -- the current choice is preselected, so
+# pressing Enter leaves it alone.
 resolve_scope() {
-    local answer
+    local answer saved def m1 m2 m3
     if [[ -n "$scope" ]]; then return; fi
+    saved=""
     if [[ -r "$SCOPE_FILE" ]]; then
-        scope=$(tr -d '[:space:]' < "$SCOPE_FILE" 2>/dev/null || true)
+        saved=$(tr -d '[:space:]' < "$SCOPE_FILE" 2>/dev/null || true)
     fi
-    case "$scope" in
-        all|screentime|family) return ;;
-        *) scope="" ;;
+    case "$saved" in
+        all|screentime|family) scope=$saved ;;
+        *) scope=all ;;
     esac
-    if [[ "$1" -eq 1 && -t 0 ]]; then
-        echo
-        echo "What should MSTR disable?"
-        echo "  1) Screen Time + Family Controls   (default)"
-        echo "  2) Family Controls only"
-        echo "  3) Screen Time only"
-        printf 'Choose 1-3 [1]: '
-        read -r answer || answer=""
-        case "${answer:-1}" in
-            1) scope=all ;;
-            2) scope=family ;;
-            3) scope=screentime ;;
-            *) red "Unrecognised choice, using the default."; scope=all ;;
-        esac
-        echo
-    else
-        scope=all
-    fi
+    if [[ "$1" -ne 1 || ! -t 0 ]]; then return; fi
+    case "$scope" in
+        all)        def=1 ;;
+        family)     def=2 ;;
+        screentime) def=3 ;;
+    esac
+    m1=""; m2=""; m3=""
+    case "$def" in
+        1) m1="   (current)" ;;
+        2) m2="   (current)" ;;
+        3) m3="   (current)" ;;
+    esac
+    echo
+    echo "What should MSTR disable?"
+    echo "  1) Screen Time + Family Controls$m1"
+    echo "  2) Family Controls only$m2"
+    echo "  3) Screen Time only$m3"
+    printf 'Choose 1-3 [%s]: ' "$def"
+    read -r answer || answer=""
+    case "${answer:-$def}" in
+        1) scope=all ;;
+        2) scope=family ;;
+        3) scope=screentime ;;
+        *) red "Unrecognised choice, keeping $(scope_label)." ;;
+    esac
+    echo
 }
 
 scope_label() {
