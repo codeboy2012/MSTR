@@ -1,35 +1,159 @@
 #!/bin/bash
 #
-# MSTR uninstaller
+# MSTR uninstaller -- the installer in reverse.
 #
-# Stops the patch from being re-applied: boots out the LaunchDaemon and removes
-# both installed files. Run as root.
+#     sudo bash uninstall.sh [--scope=all|screentime|family]
 #
-# Note: this does NOT bring Screen Time back by itself. The currently booted
-# snapshot already has the agents disabled. To fully restore Screen Time,
-# reinstall/update macOS (ships a fresh sealed System volume), and if you want
-# your security posture back, re-enable SIP / Authenticated Root in Recovery and
-# turn FileVault on again. See the README.
+# Asks what to bring back (Screen Time + Family Controls, Family Controls only,
+# or Screen Time only), re-enables those jobs on the sealed System volume by
+# deleting the `Disabled` key the installer added, reseals the boot snapshot and
+# then removes the daemon and the installed files. Everything is one run.
 #
+# It never reboots your Mac: re-enabling only takes effect on the next boot, and
+# it says so rather than restarting for you.
+#
+# Jobs outside the scope you pick stay disabled. Turning them back on later means
+# running this again with a wider --scope.
+
 set -euo pipefail
+
+SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PATCH_SRC="$SRC_DIR/lib/disable-screentime.sh"
 
 SCRIPT_DEST="/Library/Scripts/disable-screentime.sh"
 DAEMON_DEST="/Library/LaunchDaemons/com.disable-screentime.plist"
+DAEMON_LABEL="com.disable-screentime"
+SCOPE_FILE="/Library/Preferences/com.disable-screentime.scope"
 
 red()   { printf '\033[31m%s\033[0m\n' "$1"; }
 green() { printf '\033[32m%s\033[0m\n' "$1"; }
 blue()  { printf '\033[34m%s\033[0m\n' "$1"; }
+dim()   { printf '\033[2m%s\033[0m\n' "$1"; }
 
+# ---------------------------------------------------------------------------
+# 0. Options
+# ---------------------------------------------------------------------------
+scope=""
+for arg in "$@"; do
+    case "$arg" in
+        --scope=*) scope=${arg#--scope=} ;;
+        *)
+            red "Unknown option: $arg"
+            echo "usage: sudo bash $0 [--scope=all|screentime|family]"
+            exit 1
+            ;;
+    esac
+done
+case "$scope" in
+    ""|all|screentime|family) ;;
+    *) red "Invalid scope: $scope (use all, screentime or family)"; exit 1 ;;
+esac
+
+scope_label() {
+    case "$scope" in
+        all)        echo "Screen Time + Family Controls" ;;
+        screentime) echo "Screen Time only" ;;
+        family)     echo "Family Controls only" ;;
+    esac
+}
+
+# --scope wins; otherwise the choice the installer saved; otherwise ask (only
+# with a terminal attached), else default to everything.
+resolve_scope() {
+    local answer
+    if [[ -n "$scope" ]]; then return; fi
+    if [[ -r "$SCOPE_FILE" ]]; then
+        scope=$(tr -d '[:space:]' < "$SCOPE_FILE" 2>/dev/null || true)
+    fi
+    case "$scope" in
+        all|screentime|family) return ;;
+        *) scope="" ;;
+    esac
+    if [[ "$1" -eq 1 && -t 0 ]]; then
+        echo
+        echo "What should MSTR re-enable?"
+        echo "  1) Screen Time + Family Controls   (default)"
+        echo "  2) Family Controls only"
+        echo "  3) Screen Time only"
+        printf 'Choose 1-3 [1]: '
+        read -r answer || answer=""
+        case "${answer:-1}" in
+            1) scope=all ;;
+            2) scope=family ;;
+            3) scope=screentime ;;
+            *) red "Unrecognised choice, using the default."; scope=all ;;
+        esac
+        echo
+    else
+        scope=all
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# 1. Root
+# ---------------------------------------------------------------------------
 if [[ "$(id -u)" -ne 0 ]]; then
-    red "This must run as root. Re-run with: sudo $0"
+    red "Run as root: sudo bash $0"
     exit 1
 fi
 
-blue "==> Removing MSTR"
-launchctl bootout system "$DAEMON_DEST" 2>/dev/null || true
-rm -f "$DAEMON_DEST" "$SCRIPT_DEST"
-green "  [ok] daemon unloaded and files removed"
+COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+dim "MSTR uninstaller (commit $COMMIT)"
 
+# ---------------------------------------------------------------------------
+# 2. Ask what to bring back
+# ---------------------------------------------------------------------------
+resolve_scope 1
+dim "  [..] scope: $(scope_label)"
+
+if [[ ! -f "$PATCH_SRC" ]]; then
+    red "  [fail] $PATCH_SRC is missing -- run this from a full clone of the repo"
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# 3. Re-enable those jobs (this is what needs the reboot)
+# ---------------------------------------------------------------------------
+blue "==> Re-enabling $(scope_label)"
+re_enabled=1
+bash "$PATCH_SRC" --enable --check --scope="$scope" >/dev/null 2>&1 || re_enabled=0
+if [[ "$re_enabled" -eq 1 ]]; then
+    blue "  [..] jobs are still disabled; resealing a snapshot with them enabled"
+fi
+
+if ! bash "$PATCH_SRC" --enable --scope="$scope"; then
+    red "  [fail] could not re-enable the jobs -- nothing was removed, so the daemon is still in place"
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# 4. Remove the daemon and the installed files
+# ---------------------------------------------------------------------------
+blue "==> Removing daemon and installed files"
+launchctl bootout "system/$DAEMON_LABEL" >/dev/null 2>&1 || true
+rm -f "$DAEMON_DEST" "$SCRIPT_DEST" "$SCOPE_FILE"
+green "  [ok] $DAEMON_LABEL unloaded; installed files removed"
+
+# ---------------------------------------------------------------------------
+# 5. Report
+# ---------------------------------------------------------------------------
 echo
-echo "The patch will no longer be re-applied on boot. To fully restore Screen"
-echo "Time, reinstall/update macOS (ships a fresh sealed System volume)."
+if [[ "$re_enabled" -eq 1 ]]; then
+    echo "  >>>>>>>>>>>>>>>>>>>>>  REBOOT REQUIRED  <<<<<<<<<<<<<<<<<<<<<"
+    echo "  The re-enabled jobs start on the next boot. Until you restart, the"
+    echo "  old snapshot is still running and they stay off. MSTR will not"
+    echo "  reboot your Mac for you."
+    echo
+else
+    green "Done. Those jobs were already enabled; nothing needs rebooting."
+    echo
+fi
+echo "The patch will no longer be re-applied after macOS updates."
+echo
+dim "Still disabled after that? Run this again with a wider scope, e.g."
+dim "  sudo bash $0 --scope=all"
+echo
+dim "To restore your security posture, in Recovery:"
+dim "  csrutil enable"
+dim "  csrutil authenticated-root enable"
+dim "and turn FileVault back on afterwards."

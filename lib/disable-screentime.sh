@@ -14,9 +14,11 @@
 # Requires: macOS 11+ (sealed System volume), SIP disabled and Authenticated
 # Root disabled -- --create-snapshot needs both off.
 #
-# Usage: disable-screentime.sh [--check] [--debug] [--scope=all|screentime|family]
-#   --scope   what to disable. all = Screen Time + Family Controls (default),
+# Usage: disable-screentime.sh [--check] [--enable] [--debug] [--scope=all|screentime|family]
+#   --scope   what to act on. all = Screen Time + Family Controls (default),
 #             screentime = Screen Time jobs only, family = Family Controls only.
+#   --enable  the reverse: delete Disabled so the jobs start again. Used by
+#             uninstall.sh; --check then means "already enabled".
 #   --check   report state only: exit 0 = patched, 1 = patch still needed.
 #             The installer uses this so both files share one rule for what
 #             counts as patched; they cannot drift apart.
@@ -51,15 +53,17 @@ FAMILY_DAEMONS="com.apple.familycontrols"
 say() { echo "disable-screentime: $*"; }
 
 check=0
+enable=0
 debug_enabled=0
 scope=""
 for arg in "$@"; do
     case "$arg" in
         --check) check=1 ;;
+        --enable) enable=1 ;;
         --debug) debug_enabled=1 ;;
         --scope=*) scope=${arg#--scope=} ;;
         *)
-            say "error: unknown option '$arg' (use --check, --debug, --scope=...)" >&2
+            say "error: unknown option '$arg' (use --check, --enable, --debug, --scope=...)" >&2
             exit 1
             ;;
     esac
@@ -104,11 +108,19 @@ jobs() {
     done
 }
 
-# Which of the given jobs don't say Disabled=true yet.
+# Jobs that still need the patch (Disabled != true).
 unpatched() {
     local job
     for job in "$@"; do
         [[ "$("$PB" -c "Print :Disabled" "/System/Library/$job.plist" 2>/dev/null)" == "true" ]] || echo "$job"
+    done
+}
+
+# Jobs that still need re-enabling (Disabled == true).
+still_disabled() {
+    local job
+    for job in "$@"; do
+        [[ "$("$PB" -c "Print :Disabled" "/System/Library/$job.plist" 2>/dev/null)" == "true" ]] && echo "$job"
     done
 }
 
@@ -122,8 +134,13 @@ for job in $present; do
     debug "$job -> Disabled=$("$PB" -c "Print :Disabled" "/System/Library/$job.plist" 2>/dev/null || echo '<unset>')"
 done
 
-todo=$(unpatched $present)
-debug "needs patching: [$(echo $todo)]"
+if [[ "$enable" -eq 1 ]]; then
+    todo=$(still_disabled $present)
+    debug "needs re-enabling: [$(echo $todo)]"
+else
+    todo=$(unpatched $present)
+    debug "needs patching: [$(echo $todo)]"
+fi
 
 if [[ "$check" -eq 1 ]]; then
     [[ -z "$todo" ]] && exit 0
@@ -131,7 +148,11 @@ if [[ "$check" -eq 1 ]]; then
 fi
 
 if [[ -z "$todo" ]]; then
-    say "already patched in the running snapshot; nothing to do [$scope] (no reboot needed)"
+    if [[ "$enable" -eq 1 ]]; then
+        say "already enabled in the running snapshot; nothing to do [$scope] (no reboot needed)"
+    else
+        say "already patched in the running snapshot; nothing to do [$scope] (no reboot needed)"
+    fi
     exit 0
 fi
 
@@ -167,7 +188,7 @@ if ! mount -t apfs -o rw,nobrowse "$SYSTEM_DEV" "$MNT"; then
 fi
 debug "mounted: $(mount | awk -v m="$MNT" '$0 ~ m {print; exit}')"
 
-patched=0
+changed=0
 for job in $todo; do
     target="$MNT/System/Library/$job.plist"
     # Guards against resolving a different volume than the booted one.
@@ -175,18 +196,33 @@ for job in $todo; do
         say "error: $job.plist is in the live system but missing on $SYSTEM_DEV" >&2
         exit 1
     fi
-    debug "$job: writing Disabled=true -> $target"
-    if ! { "$PB" -c "Add :Disabled bool true" "$target" 2>/dev/null \
-           || "$PB" -c "Set :Disabled true" "$target"; }; then
-        say "error: could not write Disabled=true to $job.plist" >&2
-        exit 1
+    if [[ "$enable" -eq 1 ]]; then
+        # Delete rather than set false: the key was added by the patch, so
+        # removing it returns the plist to what macOS shipped.
+        debug "$job: deleting Disabled -> $target"
+        if ! "$PB" -c "Delete :Disabled" "$target" 2>/dev/null; then
+            say "error: could not remove Disabled from $job.plist" >&2
+            exit 1
+        fi
+        if [[ "$("$PB" -c "Print :Disabled" "$target" 2>/dev/null)" == "true" ]]; then
+            say "error: $job.plist still reads Disabled=true" >&2
+            exit 1
+        fi
+        debug "$job: Disabled key removed"
+    else
+        debug "$job: writing Disabled=true -> $target"
+        if ! { "$PB" -c "Add :Disabled bool true" "$target" 2>/dev/null \
+               || "$PB" -c "Set :Disabled true" "$target"; }; then
+            say "error: could not write Disabled=true to $job.plist" >&2
+            exit 1
+        fi
+        if [[ "$("$PB" -c "Print :Disabled" "$target" 2>/dev/null)" != "true" ]]; then
+            say "error: $job.plist did not accept Disabled=true" >&2
+            exit 1
+        fi
+        debug "$job: read back Disabled=$("$PB" -c "Print :Disabled" "$target")"
     fi
-    if [[ "$("$PB" -c "Print :Disabled" "$target" 2>/dev/null)" != "true" ]]; then
-        say "error: $job.plist did not accept Disabled=true" >&2
-        exit 1
-    fi
-    debug "$job: read back Disabled=$("$PB" -c "Print :Disabled" "$target")"
-    patched=$((patched + 1))
+    changed=$((changed + 1))
 done
 
 debug "sync"
@@ -207,4 +243,8 @@ if ! bless --mount "$MNT" --bootefi --create-snapshot; then
 fi
 debug "snapshots on $SYSTEM_DEV: $(diskutil apfs listSnapshots "$SYSTEM_DEV" 2>&1 | tr '\n' ';')"
 
-say "patched $patched job(s) [$scope]; new boot snapshot sealed -- reboot once to boot it"
+if [[ "$enable" -eq 1 ]]; then
+    say "re-enabled $changed job(s) [$scope]; new boot snapshot sealed -- reboot once to boot it"
+else
+    say "patched $changed job(s) [$scope]; new boot snapshot sealed -- reboot once to boot it"
+fi

@@ -175,8 +175,9 @@ prefix, on top of a `set -x` trace of the script itself:
   daemon log.
 
 Behaviour is unchanged: `--check` still exits `0` when patched and `1` when not,
-and unknown options are rejected (`usage: sudo bash install.sh [--debug]`)
-rather than silently ignored.
+and unknown options are rejected (`usage: sudo bash install.sh [--debug]
+[--check] [--version] [--scope=all|screentime|family]`) rather than silently
+ignored.
 
 The daemon runs without `--debug`, because a trace every boot would bury the
 log. To debug the boot path, add the flag to its arguments temporarily:
@@ -224,7 +225,8 @@ those plists sit inside the sealed snapshot, so the patch script:
    cannot be written).
 3. Writes `Disabled=true` into each job plist that is present, in
    `/System/Library/LaunchAgents` and `/System/Library/LaunchDaemons`, and reads
-   it back to confirm.
+   it back to confirm. With `--enable` it deletes that key instead, returning
+   each plist to what macOS shipped.
 4. Runs `bless --mount … --bootefi --create-snapshot` to seal a new boot snapshot
    and make it the one to boot.
 
@@ -247,8 +249,8 @@ nothing on a normal start and repairs the patch after an update.
 | Path | Installed to | Purpose |
 |------|--------------|---------|
 | `install.sh` | — | Entry point: preflight, install, patch if needed, load daemon |
-| `uninstall.sh` | — | Unloads the daemon and removes the installed files |
-| `lib/disable-screentime.sh` | `/Library/Scripts/` | The patch itself (also supports `--check`) |
+| `uninstall.sh` | — | Reverse: re-enables the jobs you pick, then removes the daemon and files |
+| `lib/disable-screentime.sh` | `/Library/Scripts/` | The patch itself (also supports `--check` and `--enable`) |
 | `lib/com.disable-screentime.plist` | `/Library/LaunchDaemons/` | Runs the patch at every boot |
 | `README.md` | — | This file |
 
@@ -256,18 +258,44 @@ nothing on a normal start and repairs the patch after an update.
 
 ## Uninstall
 
+Run it from a clone of the repo — the reverse patch lives in `lib/`:
+
 ```bash
-git clone https://github.com/codeboy2012/MSTR /tmp/mstr && sudo bash /tmp/mstr/uninstall.sh
+sudo bash /tmp/mstr/uninstall.sh
 ```
 
-That stops the patch from being re-applied and removes both installed files. It
-does **not** bring Screen Time back by itself — the currently booted snapshot
-still has the agents disabled. To restore it fully, reinstall or update macOS
-(which ships a fresh sealed System volume). Then, if you want your security
-posture back:
+It asks what to bring back first, the same three choices in reverse:
+
+```
+What should MSTR re-enable?
+  1) Screen Time + Family Controls   (default)
+  2) Family Controls only
+  3) Screen Time only
+Choose 1-3 [1]:
+```
+
+Then, in one pass:
+
+1. Deletes the `Disabled` key the installer added to the jobs in that scope, on
+   the sealed System volume, and reseals a new boot snapshot.
+2. Unloads `com.disable-screentime` and removes the daemon plist, the installed
+   patch script and the saved scope.
+3. Tells you to reboot — the jobs start again on the next boot.
+
+The default is the scope you installed with, read from the saved scope file, so
+a plain `uninstall.sh` reverses your install. `--scope=all|screentime|family`
+answers on the command line; non-interactive runs default to everything.
+
+Jobs outside the scope you pick stay disabled — run it again with a wider
+`--scope` to bring back the rest. If nothing in scope was disabled, it skips the
+reseal and says no reboot is needed.
+
+The patch is no longer re-applied after macOS updates once this has run, and the
+boot daemon is gone.
+
+To get your security posture back afterwards, in Recovery:
 
 ```bash
-# in Recovery
 csrutil enable
 csrutil authenticated-root enable
 ```
