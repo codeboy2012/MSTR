@@ -154,12 +154,18 @@ acknowledge() {
         echo "  !!  This turns off Family Circle, the part of macOS that makes this"
         echo "  !!  Mac aware it belongs to a family."
         echo "  !!"
+        echo "  !!  It only clears the local reason Sign Out is grey: a child/teen"
+        echo "  !!  account a parent manages stays blocked by Apple, in the cloud."
+        echo "  !!"
     elif [[ "$scope" == "everything" ]]; then
         echo "  !!  Everything -- read this first"
         echo "  !!"
         echo "  !!  This turns off Screen Time, Family Controls, Family Circle"
         echo "  !!  (which gates Sign Out), purchase approvals and the device-"
         echo "  !!  management services that carry restrictions."
+        echo "  !!"
+        echo "  !!  If this is a child/teen account a parent manages, Apple still"
+        echo "  !!  decides Sign Out and Screen Time for it: expect it to stay grey."
         echo "  !!"
     fi
     printf '  !!  \033[1;4mNothing on this Mac will report to Screen Time or to\033[0m\n'
