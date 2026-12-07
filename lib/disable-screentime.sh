@@ -245,22 +245,24 @@ jobs() {
     done <<<"$JOB_PAIRS"
 }
 
-# Jobs that still need the patch (Disabled != true).
-unpatched() {
-    local job
+# Jobs in a given root that still need work. root="" reads the running
+# snapshot (/System); root="$MNT" reads the volume that is about to be sealed.
+# The two can disagree -- macOS reseals on update and the booted snapshot can
+# lag the volume -- so the seal is always decided from the volume itself, never
+# only from what this session can see.
+jobs_needing() {   # root mode(enable|patch) jobs...
+    local root="$1" mode="$2" job label file value
+    shift 2
     for job in "$@"; do
-        [[ "$("$PB" -c "Print :Disabled" "/System/Library/$job.plist" 2>/dev/null)" == "true" ]] || echo "$job"
-    done
-}
-
-# Jobs that still need re-enabling (Disabled == true) -- except the ones that
-# were already disabled before MSTR ran, which --enable must leave alone.
-still_disabled() {
-    local job label
-    for job in "$@"; do
+        file="${root}/System/Library/$job.plist"
+        [[ -f "$file" ]] || continue
         label=$(basename "$job" .plist)
-        [[ "$(orig_for "$label")" == "true" ]] && continue
-        [[ "$("$PB" -c "Print :Disabled" "/System/Library/$job.plist" 2>/dev/null)" == "true" ]] && echo "$job"
+        value=$("$PB" -c "Print :Disabled" "$file" 2>/dev/null || echo unset)
+        if [[ "$mode" == enable ]]; then
+            [[ "$value" == true && "$(orig_for "$label")" != true ]] && echo "$job"
+        else
+            [[ "$value" != true ]] && echo "$job"
+        fi
     done
 }
 
@@ -309,20 +311,19 @@ if [[ "$status" -eq 1 ]]; then
     exit 0
 fi
 
-if [[ "$enable" -eq 1 ]]; then
-    todo=$(still_disabled $present)
-    debug "needs re-enabling: [$(echo $todo)]"
-else
-    todo=$(unpatched $present)
-    debug "needs patching: [$(echo $todo)]"
-fi
+mode=patch
+[[ "$enable" -eq 1 ]] && mode=enable
+todo=$(jobs_needing "" "$mode" $present)
+debug "needs attention in the running snapshot: [$(echo $todo)]"
 
 if [[ "$check" -eq 1 ]]; then
     [[ -z "$todo" ]] && exit 0
     exit 1
 fi
 
-if [[ -z "$todo" ]]; then
+# A pending seal means the volume still has to be checked even when this
+# session looks fine: that is exactly the case a stale seal hides.
+if [[ -z "$todo" ]] && ! grep -q '^pending=1' "$STATE_FILE" 2>/dev/null; then
     if [[ "$enable" -eq 1 ]]; then
         say "already enabled in the running snapshot; nothing to do [$scope] (no reboot needed)"
     else
@@ -331,6 +332,7 @@ if [[ -z "$todo" ]]; then
     write_state 0
     exit 0
 fi
+live_todo="$todo"
 
 # Paused on purpose: leave everything enabled until the stamp expires. The boot
 # daemon checks this too, so a reboot in the middle of a pause does not undo it.
@@ -374,6 +376,20 @@ if ! mount -t apfs -o rw,nobrowse "$SYSTEM_DEV" "$MNT"; then
     exit 1
 fi
 debug "mounted: $(mount | awk -v m="$MNT" '$0 ~ m {print; exit}')"
+
+# What the new snapshot must contain, read from the volume about to be sealed.
+todo=$(jobs_needing "$MNT" "$mode" $present)
+debug "needs attention on $SYSTEM_DEV: [$(echo $todo)]"
+if [[ -z "$todo" ]]; then
+    if [[ -z "$live_todo" ]]; then
+        write_state 0
+        say "the volume already matches the plan; nothing to seal [$scope] (no reboot needed)"
+    else
+        write_state 1
+        say "the volume is already patched; the running snapshot still needs the reboot [$scope]"
+    fi
+    exit 0
+fi
 
 changed=0
 for job in $todo; do

@@ -4,6 +4,19 @@ Tags match `install.sh --version` (installer version and commit). `install.sh --
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible.
 
+## v1.5.2 — 2026-12-07
+
+### Fixed
+
+- The patch decided what to write from the **running snapshot** but sealed the
+  **volume**, so after a divergence (macOS reseals on update) a new snapshot could
+  be missing jobs the session already showed as off — found by reading the sealed
+  snapshot after an install: `familycircled` was patched, `ScreenTimeAgent` was
+  not. The seal now re-reads every job on the mounted volume and patches what the
+  volume is actually missing; if the volume already matches, it says so and seals
+  nothing. `--check` still reports the running snapshot, which is what a reboot
+  changes.
+
 ## v1.5.1 — 2026-12-07
 
 ### Fixed
