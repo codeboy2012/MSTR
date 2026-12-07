@@ -183,21 +183,32 @@ so it should never be flipped by accident.
 
 ### Everything
 
-Option 5 is the widest: everything in options 1–4 **plus** the purchase-approval
-and device-management services that broker restrictions —
+Option 5 is the widest: everything in options 1–4 **plus** the three
+purchase-approval services, which are the last things that make a request stop
+and wait for a yes:
 
-- `com.apple.askpermissiond`, `com.apple.AskPermissionUI`, `com.apple.asktod`
-  (Ask to Buy, purchase requests and their confirmation UI);
-- `com.apple.ManagedClient`, `.enroll`, `.mechanism`, `.startup` and
-  `com.apple.ManagedClientAgent.agent` / `.enrollagent` (the legacy management
-  stack);
-- `com.apple.devicemanagementclient.managedeventsd`;
-- `com.apple.managedappdistributionagent` / `d`, `com.apple.managedcorespotlightd`.
+- `com.apple.askpermissiond` — asks for permission and brokers the answer;
+- `com.apple.AskPermissionUI` — the prompt you'd otherwise have to answer;
+- `com.apple.asktod` — Ask to Buy for purchases.
 
-24 jobs in total. It shows its own "read this first" header above the notice every
-option shows, and also requires typing `yes`. Use it
-when you want every local mechanism that can restrict, approve or report gone,
-not just the Screen Time ones.
+14 jobs in total. Its side effect is that approval flows stop rather than
+prompting: something that would normally sit waiting for a parent's yes (an app
+purchase, a purchase request from another family member) can fail instead of
+asking. Nothing else about the App Store changes.
+
+**What it deliberately leaves alone**, because they aren't blockers and
+disabling them would break unrelated things:
+
+- `managedappdistributionagent` / `managedappdistributiond` — installs apps
+  distributed by an organisation;
+- `managedcorespotlightd` — indexes managed content for Spotlight;
+- the legacy `com.apple.ManagedClient*` jobs — managed preferences in general,
+  not only restrictions;
+- `devicemanagementclient.managedeventsd` — reports management events.
+
+MSTR's job is to remove blockers, not unrelated machinery. Use option 5 when you
+want every local mechanism that can restrict or ask permission gone, not just the
+Screen Time ones.
 
 Then the important part:
 
@@ -266,7 +277,7 @@ which copy you're running.
 
 ## For the curious: what gets disabled
 
-Eleven launchd jobs in the standard options — twenty-four with *Everything* — all
+Eleven launchd jobs in the standard options — fourteen with *Everything* — all
 inside the sealed System volume:
 
 | Job | Folder | What disabling it stops | Scope |

@@ -68,21 +68,17 @@ MANAGED_DAEMONS="com.apple.remotemanagementd"
 # button. Disabling only this leaves Screen Time and its limits running.
 SIGNOUT_AGENTS="com.apple.familycircled"
 
-# Everything: the approval (Ask to Buy) and device-management services that carry
-# or broker restrictions, on top of all of the above.
+# Everything: the purchase-approval services on top of all of the above. Those
+# are the remaining *blockers* -- a request that needs a yes before it proceeds.
+# Deliberately not included, because they are not restriction brokers and would
+# break unrelated things: com.apple.managedappdistributionagent/d (installs
+# distributed apps), com.apple.managedcorespotlightd (indexes managed content),
+# the legacy com.apple.ManagedClient* stack (managed preferences in general, not
+# just restrictions) and devicemanagementclient.managedeventsd (event reporting).
 EXTRA_AGENTS="com.apple.askpermissiond
 com.apple.AskPermissionUI
-com.apple.asktod
-com.apple.ManagedClientAgent.agent
-com.apple.ManagedClientAgent.enrollagent
-com.apple.managedappdistributionagent
-com.apple.managedcorespotlightd"
-EXTRA_DAEMONS="com.apple.ManagedClient
-com.apple.ManagedClient.enroll
-com.apple.ManagedClient.mechanism
-com.apple.ManagedClient.startup
-com.apple.devicemanagementclient.managedeventsd
-com.apple.managedappdistributiond"
+com.apple.asktod"
+EXTRA_DAEMONS=""
 
 say() { echo "disable-screentime: $*"; }
 
