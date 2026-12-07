@@ -1,0 +1,70 @@
+# Changelog
+
+Tags match `install.sh --version` (installer version and commit). `install.sh --ref=vX.Y.Z`
+refuses to run unless the clone is already checked out at that tag, so a
+known-good release stays reproducible.
+
+## v1.5.0 — 2026-12-07
+
+### Added
+
+- **`mstr` command** in `/usr/local/bin`, installed next to the app: open the
+  terminal app, `apply`, `pause` / `resume`, `--log`, `--list-jobs`. It reads
+  the installed copy under `/Library`, so deleting the clone no longer breaks it.
+- **`mstr pause 2h` / `mstr resume`**: re-enable everything now, re-apply
+  automatically at the expiry through a one-shot LaunchDaemon. The boot daemon
+  respects the pause, so a reboot mid-pause does not cancel it. `--dry-run`
+  shows the plan without changing anything.
+- **`mstr --log`**: daemon log tail, last exit code, pending reboot, live pause.
+  The log now rolls over to `.1` at 256 KiB instead of growing forever.
+- **Reboot-pending state** (`com.disable-screentime.state`): written when a
+  snapshot is sealed, cleared when the running snapshot is in the wanted state.
+  `--check` prints "a sealed snapshot is waiting for a reboot", and the terminal
+  app header shows **reboot pending**.
+- **Original-state record** (`com.disable-screentime.orig`): `Disabled` as it was
+  before the first patch, per job. Uninstall restores that, so a job that was
+  already disabled for another reason is no longer switched back on. Inspect it
+  with `lib/disable-screentime.sh --restore-plan` (`keep` / `enable`).
+- **MDM detection**: `install.sh` and `--check` refuse on a Mac enrolled with an
+  MDM server; `--allow-managed` overrides on purpose.
+- **Second-account notice**: the installer names other local accounts before the
+  confirmation, because the patch is system-wide.
+- **`--ref=<tag>`**: pin an install to a tag; refuse when the clone is elsewhere.
+- **`tests/run.sh`**: 38 headless checks — script syntax, fractional-timeout
+  guard, catalogue and scope counts, `--status` shape, restore plan, MDM refusal,
+  multi-user notice, and the terminal app's keys driven through a pty under
+  `/bin/bash` 3.2.
+- Terminal app: `/` filter by name, bundle id or scope; the apply hint uses
+  `mstr` when it is installed.
+- `docs/demo.cast` and `docs/tui.svg`: a real session and a rendered frame.
+
+### Changed
+
+- `uninstall.sh` also removes `mstr`, the installed app, the resume job and all
+  state files.
+- `--check` reports MDM enrolment, other accounts and a pending reboot.
+- Installer version is `1.5.0`.
+
+### Fixed
+
+- Arrow keys quit the terminal app under `/bin/bash` 3.2: `read -t 0.05` is
+  rejected ("invalid timeout specification"), so every arrow read an empty
+  sequence. Whole-second timeout, CSI and SS3 arrows accepted, other sequences
+  ignored instead of quitting.
+
+## v1.4.0 — 2026-12-07
+
+- One patch file per service in `patches/`; installer, uninstaller and app read
+  them, so their lists cannot drift.
+- Manual mode (option 6, `--manual`, `--jobs=`), saved in
+  `com.disable-screentime.jobs`.
+- `--list` catalogue and `--status` tab-separated state for the app.
+- Terminal app replaces the earlier HTML status page.
+- Option 4 refused on a parent-managed child/teen account, with the organizer
+  steps instead of a failure.
+
+## v1.3.0 and earlier
+
+- One-command install with scope choice, acknowledgement gate, boot daemon that
+  re-applies after macOS updates, `--check` readiness report, uninstaller, and
+  the sealed-snapshot (`bless`) patch itself.

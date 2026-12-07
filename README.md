@@ -181,6 +181,8 @@ apps), `managedcorespotlightd` (indexes managed content), the legacy
 
 ## The terminal app
 
+![The MSTR terminal app](docs/tui.svg)
+
 `--ui` opens a full-screen, keyboard-driven view of every service:
 
 ```bash
@@ -208,10 +210,87 @@ path, the choices it belongs to, and a plain description.
    used by    screentime all everything
 ```
 
-Keys: `↑`/`↓` or `k`/`j` move, `space` toggles, `a` selects all, `n` clears all,
-`enter` applies, `q` quits. As root, Enter saves the pick and continues into the
-installer's normal warning and patch path; as a normal user it prints the one
-`sudo` command that would apply it. Quitting changes nothing.
+Keys: `↑`/`↓` or `k`/`j` move, `space` toggles, `/` filters by name, bundle id
+or scope, `a` selects all, `n` clears all, `enter` applies, `q` quits. As root,
+Enter saves the pick and continues into the installer's normal warning and patch
+path; as a normal user it prints the one `sudo` command that would apply it.
+Quitting changes nothing.
+
+The header says **reboot pending** while a sealed snapshot is still waiting for
+the next boot, so a patch that has been applied but not booted is never reported
+as already working.
+
+A real session, recorded: [`docs/demo.cast`](docs/demo.cast) — play it with
+`asciinema play docs/demo.cast` (or `cat` it; it is JSON lines).
+
+---
+
+## The `mstr` command
+
+The installer also puts `mstr` in `/usr/local/bin`, so the app and every state
+file keep working if the clone is moved or deleted:
+
+| Command | What it does |
+|---|---|
+| `mstr` | open the terminal app |
+| `sudo mstr apply` | apply the saved choice now |
+| `sudo mstr apply --jobs=a,b` | apply exactly those services |
+| `sudo mstr pause 2h` | re-enable everything for 2h, then re-apply itself |
+| `mstr pause 2h --dry-run` | show what that would do, change nothing |
+| `sudo mstr resume` | end a pause early |
+| `mstr --log` | daemon log tail, last exit code, pending reboot, active pause |
+| `mstr --list-jobs` | the catalogue, with scopes |
+
+**Pause** is the deliberate version of what people used to run `uninstall.sh`
+for: it re-enables the jobs now, records the expiry, schedules a one-shot
+LaunchDaemon for that minute, and the boot daemon skips patching while the pause
+is live. When the time is up MSTR re-applies the saved scope by itself. A reboot
+during the pause does not cancel it.
+
+`mstr --log` is the quickest answer to "did the daemon run after the update?":
+it shows the last 25 lines of `/var/log/disable-screentime.log`, the daemon's
+last exit code, whether a reboot is still owed and until when a pause runs. The
+log rolls over to `.1` at 256 KiB.
+
+---
+
+## Managed Macs, and other accounts
+
+A Mac enrolled with an MDM server (school, employer) is not this account's to
+reconfigure: MSTR would be switching off controls the organization owns, and can
+break enrolment. `install.sh` and `--check` detect it (`profiles status -type
+enrollment`) and refuse; `--allow-managed` continues anyway when you really do
+own the machine.
+
+The patch is **system-wide**. If the Mac has other real local accounts, the
+installer says so before asking for `yes` — they lose Screen Time too — but it
+does not block: it is still your Mac.
+
+---
+
+## Undo restores what was there, not just "on"
+
+Before the first patch, MSTR records each job's `Disabled` value in
+`/Library/Preferences/com.disable-screentime.orig`. Uninstall then restores
+*that*: a job MSTR disabled goes back to unset (or `false`), and a job that was
+already disabled for some other reason stays disabled instead of being turned on
+by surprise. `bash lib/disable-screentime.sh --restore-plan` prints the plan
+("keep" or "enable" per job) without touching anything.
+
+---
+
+## Tests
+
+```bash
+tests/run.sh
+```
+
+38 checks, no root, no reboots, no network: `bash -n` on every script, the patch
+catalogue and its scope counts (5/8/1/11/14), `--status` shape, the custom-scope
+guard, the recorded-original restore plan, the MDM refusal, the second-account
+notice, and every key the terminal app understands — driven through a real pty
+under `/bin/bash` 3.2, where the arrow-key regression lived. `tests/shellcheck.sh`
+runs ShellCheck when it is installed and reports SKIP when it is not.
 
 ---
 
@@ -289,6 +368,8 @@ protections afterwards, in Recovery: `csrutil enable` and
 - **Apple updates replace the System volume.** The daemon re-applies the patch
   at boot; if an update changes a job's name, that job is skipped rather than
   guessed at.
+- **Every local account is affected.** The patch is not per-user. The installer
+  names the other accounts on the Mac before it asks for `yes`.
 - **This is not an App Store app and is not notarised.** It is a shell script
   you can read, running as root, changing system files. Read it first.
 
@@ -297,7 +378,9 @@ protections afterwards, in Recovery: `csrutil enable` and
 - macOS 11 or later (15, 26 and 27 are the tested targets)
 - Apple Silicon or Intel
 - SIP filesystem protections off, Authenticated Root off, FileVault off
-- No MDM enrolment (a managed Mac can be re-managed remotely)
+- No MDM enrolment, unless `--allow-managed` is given on purpose: a managed Mac
+  is refused, because a school or employer owns that policy and can re-manage it
+  remotely
 
 ## Repository layout
 
@@ -307,7 +390,12 @@ uninstall.sh                   the same in reverse
 lib/disable-screentime.sh      the patch itself; reads patches/ and applies a scope
 lib/com.disable-screentime.plist  the boot daemon
 patches/NN-<label>.patch       one file per launchd job: ids, scopes, descriptions
-lib/mstr-tui.sh                the terminal app (`install.sh --ui`)
+lib/mstr-tui.sh                the terminal app (`install.sh --ui`, installed as mstr)
+bin/mstr                       the installed command: app, apply, pause/resume, --log
+tests/run.sh                   the regression suite (no root)
+tests/tui_keys.py              pty driver for the terminal-app checks
+tests/shellcheck.sh            ShellCheck, skipped when not installed
+CHANGELOG.md                   what changed in each release, with tags
 ```
 
 ## Credits

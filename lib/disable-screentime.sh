@@ -15,7 +15,7 @@
 # Root disabled -- --create-snapshot needs both off.
 #
 # Usage: disable-screentime.sh [--check] [--enable] [--debug] [--list] [--status]
-#                            [--scope=all|screentime|family|signout|everything|custom]
+#                            [--restore-plan] [--scope=all|screentime|family|signout|everything|custom]
 #   --scope   what to act on. all = Screen Time + Family Controls (default),
 #             screentime = Screen Time jobs only, family = Family Controls only,
 #             signout = only the family-membership daemon, to unblock the Apple
@@ -28,7 +28,16 @@
 #   --status  print one tab-separated row per service with this Mac's state
 #             (used by the terminal app). Read-only; no root needed.
 #   --enable  the reverse: delete Disabled so the jobs start again. Used by
-#             uninstall.sh; --check then means "already enabled".
+#             uninstall.sh; --check then means "already enabled". A job that
+#             was already Disabled before MSTR first ran is left alone, from
+#             the values recorded in com.disable-screentime.orig.
+#   --restore-plan  print "label<TAB>keep|enable" for the scope from that
+#             record. Read-only; what --enable will do to each job.
+#
+# State kept in /Library/Preferences (MSTR_PREFS moves it, tests use a tmpdir):
+#   .scope   the saved choice      .jobs   the manual pick
+#   .orig    Disabled before MSTR  .state  pending=1 while a reboot is owed
+#   .pause   epoch until jobs are deliberately left enabled (mstr pause)
 #   --check   report state only: exit 0 = patched, 1 = patch still needed.
 #             The installer uses this so both files share one rule for what
 #             counts as patched; they cannot drift apart.
@@ -42,8 +51,13 @@ set -uo pipefail
 
 AGENT_DIR=/System/Library/LaunchAgents
 DAEMON_DIR=/System/Library/LaunchDaemons
-SCOPE_FILE=/Library/Preferences/com.disable-screentime.scope
-JOBS_FILE=/Library/Preferences/com.disable-screentime.jobs
+PREFS="${MSTR_PREFS:-/Library/Preferences}"
+SCOPE_FILE="$PREFS/com.disable-screentime.scope"
+JOBS_FILE="$PREFS/com.disable-screentime.jobs"
+ORIG_FILE="$PREFS/com.disable-screentime.orig"
+STATE_FILE="$PREFS/com.disable-screentime.state"
+PAUSE_FILE="$PREFS/com.disable-screentime.pause"
+LOG_FILE=/var/log/disable-screentime.log
 PB=/usr/libexec/PlistBuddy
 
 # Every launchd job this tool can touch is one file in patches/: its label, its
@@ -67,6 +81,7 @@ enable=0
 debug_enabled=0
 list=0
 status=0
+restore_plan=0
 scope=""
 for arg in "$@"; do
     case "$arg" in
@@ -75,6 +90,7 @@ for arg in "$@"; do
         --debug) debug_enabled=1 ;;
         --list) list=1 ;;
         --status) status=1 ;;
+        --restore-plan) restore_plan=1 ;;
         --scope=*) scope=${arg#--scope=} ;;
         *)
             say "error: unknown option '$arg' (use --check, --enable, --debug, --list, --status, --scope=...)" >&2
@@ -148,6 +164,67 @@ debug() { # magenta, stderr, always exits 0 so the caller's status is unaffected
     return 0
 }
 
+# What Disabled was before MSTR touched a job: unset (macOS default), false or
+# true. Empty means "not recorded".
+orig_for() {
+    [[ -r "$ORIG_FILE" ]] || return 0
+    awk -F'\t' -v l="$1" '$1 == l { print $2; exit }' "$ORIG_FILE" 2>/dev/null
+}
+
+record_orig() {   # label value -- first write wins, never overwrites
+    local label="$1" value="$2"
+    [[ -n "$(orig_for "$label")" ]] && return 0
+    [[ "$(id -u)" -eq 0 ]] || return 0
+    [[ -f "$ORIG_FILE" ]] || : > "$ORIG_FILE" 2>/dev/null || return 0
+    printf '%s\t%s\n' "$label" "$value" >> "$ORIG_FILE" 2>/dev/null || true
+    chmod 644 "$ORIG_FILE" 2>/dev/null || true
+}
+
+# Called once, before the first patch: the state every job in scope was in
+# beforehand, so uninstall restores that and not something else. On a Mac where
+# MSTR has clearly run before (a saved scope or state), a job that is already
+# Disabled is assumed to be MSTR's own work, so uninstall can still turn it on.
+snapshot_orig() {
+    local job label value prior=0
+    [[ -e "$ORIG_FILE" ]] && return 0
+    [[ "$(id -u)" -eq 0 ]] || return 0
+    [[ -r "$SCOPE_FILE" || -r "$STATE_FILE" ]] && prior=1
+    : > "$ORIG_FILE" 2>/dev/null || return 0
+    for job in $(jobs); do
+        label=$(basename "$job" .plist)
+        value=$("$PB" -c "Print :Disabled" "/System/Library/$job.plist" 2>/dev/null || echo unset)
+        case "$value" in true|false) ;; *) value=unset ;; esac
+        [[ "$value" == true && "$prior" -eq 1 ]] && value=unset
+        printf '%s\t%s\n' "$label" "$value" >> "$ORIG_FILE"
+    done
+    chmod 644 "$ORIG_FILE" 2>/dev/null || true
+    debug "recorded original state for $(wc -l < "$ORIG_FILE" | tr -d ' ') job(s) in $ORIG_FILE"
+}
+
+pause_until() { [[ -r "$PAUSE_FILE" ]] && tr -dc '0-9' < "$PAUSE_FILE" || true; }
+paused_now()  { local u; u=$(pause_until); [[ -n "$u" ]] && [[ "$(date +%s)" -lt "$u" ]]; }
+
+# pending=1 means a sealed snapshot is waiting for the next boot. Cleared only
+# once the running snapshot is in the wanted state, which is the accurate answer
+# to "did the reboot land?".
+write_state() {
+    local pending="$1"
+    [[ "$(id -u)" -eq 0 ]] || return 0
+    printf 'pending=%s\nsealed=%s\nscope=%s\n' "$pending" "$(date +%s)" "$scope" \
+        > "$STATE_FILE.tmp" 2>/dev/null || return 0
+    chmod 644 "$STATE_FILE.tmp" 2>/dev/null || true
+    chown root:wheel "$STATE_FILE.tmp" 2>/dev/null || true
+    mv "$STATE_FILE.tmp" "$STATE_FILE" 2>/dev/null || true
+}
+
+# The boot daemon appends to one file forever; roll it once past 256 KiB.
+rotate_log() {
+    [[ -f "$LOG_FILE" ]] || return 0
+    [[ -w "$LOG_FILE" ]] || return 0
+    [[ "$(stat -f '%z' "$LOG_FILE" 2>/dev/null || echo 0)" -gt 262144 ]] || return 0
+    mv "$LOG_FILE" "$LOG_FILE.1" 2>/dev/null || true
+}
+
 if [[ "$debug_enabled" -eq 1 ]]; then
     PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
     set -x
@@ -176,10 +253,13 @@ unpatched() {
     done
 }
 
-# Jobs that still need re-enabling (Disabled == true).
+# Jobs that still need re-enabling (Disabled == true) -- except the ones that
+# were already disabled before MSTR ran, which --enable must leave alone.
 still_disabled() {
-    local job
+    local job label
     for job in "$@"; do
+        label=$(basename "$job" .plist)
+        [[ "$(orig_for "$label")" == "true" ]] && continue
         [[ "$("$PB" -c "Print :Disabled" "/System/Library/$job.plist" 2>/dev/null)" == "true" ]] && echo "$job"
     done
 }
@@ -193,6 +273,20 @@ fi
 for job in $present; do
     debug "$job -> Disabled=$("$PB" -c "Print :Disabled" "/System/Library/$job.plist" 2>/dev/null || echo '<unset>')"
 done
+
+# --restore-plan: what --enable would do to each job, from the recorded original
+# state. Read-only and root-free, so it can be inspected (and tested) safely.
+if [[ "$restore_plan" -eq 1 ]]; then
+    for job in $present; do
+        label=$(basename "$job" .plist)
+        if [[ "$(orig_for "$label")" == true ]]; then
+            printf '%s\tkeep\n' "$label"
+        else
+            printf '%s\tenable\n' "$label"
+        fi
+    done
+    exit 0
+fi
 
 # --status: one row per service, tab-separated, for the terminal app:
 #   kind  label  title  bundle  exec  scopes  simple  detail  present  disabled  inPlan
@@ -234,8 +328,20 @@ if [[ -z "$todo" ]]; then
     else
         say "already patched in the running snapshot; nothing to do [$scope] (no reboot needed)"
     fi
+    write_state 0
     exit 0
 fi
+
+# Paused on purpose: leave everything enabled until the stamp expires. The boot
+# daemon checks this too, so a reboot in the middle of a pause does not undo it.
+if [[ "$enable" -eq 0 ]] && paused_now; then
+    say "paused until $(date -r "$(pause_until)" '+%Y-%m-%d %H:%M'); leaving the jobs enabled [$scope]"
+    exit 0
+fi
+
+# One-time record of what this Mac looked like before the first patch.
+[[ "$enable" -eq 0 ]] && snapshot_orig
+rotate_log
 
 # System volume by APFS role -- never a fixed diskNsM, which shifts between boots.
 SYSTEM_DEV=$(diskutil apfs list 2>/dev/null | awk '
@@ -291,6 +397,7 @@ for job in $todo; do
         fi
         debug "$job: Disabled key removed"
     else
+        record_orig "$(basename "$job" .plist)" "$("$PB" -c "Print :Disabled" "$target" 2>/dev/null || echo unset)"
         debug "$job: writing Disabled=true -> $target"
         if ! { "$PB" -c "Add :Disabled bool true" "$target" 2>/dev/null \
                || "$PB" -c "Set :Disabled true" "$target"; }; then
@@ -323,6 +430,8 @@ if ! bless --mount "$MNT" --bootefi --create-snapshot; then
     fi
 fi
 debug "snapshots on $SYSTEM_DEV: $(diskutil apfs listSnapshots "$SYSTEM_DEV" 2>&1 | tr '\n' ';')"
+
+write_state 1
 
 if [[ "$enable" -eq 1 ]]; then
     say "re-enabled $changed job(s) [$scope]; new boot snapshot sealed -- reboot once to boot it"

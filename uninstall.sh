@@ -2,7 +2,7 @@
 #
 # MSTR uninstaller -- the installer in reverse.
 #
-#     sudo bash uninstall.sh [--scope=all|screentime|family|signout|everything] [--no-pull]
+#     sudo bash uninstall.sh [--scope=all|screentime|family|signout|everything|custom] [--no-pull]
 #
 # Asks what to bring back (Screen Time + Family Controls, Family Controls only,
 # or Screen Time only), re-enables those jobs on the sealed System volume by
@@ -27,8 +27,16 @@ PATCH_SRC="$SRC_DIR/lib/disable-screentime.sh"
 SCRIPT_DEST="/Library/Scripts/disable-screentime.sh"
 DAEMON_DEST="/Library/LaunchDaemons/com.disable-screentime.plist"
 DAEMON_LABEL="com.disable-screentime"
-SCOPE_FILE="/Library/Preferences/com.disable-screentime.scope"
-JOBS_FILE="/Library/Preferences/com.disable-screentime.jobs"
+TUI_DEST="/Library/Scripts/mstr-tui.sh"
+MSTR_BIN="/usr/local/bin/mstr"
+RESUME_LABEL="com.disable-screentime.resume"
+RESUME_PLIST="/Library/LaunchDaemons/$RESUME_LABEL.plist"
+PREFS="${MSTR_PREFS:-/Library/Preferences}"
+SCOPE_FILE="$PREFS/com.disable-screentime.scope"
+JOBS_FILE="$PREFS/com.disable-screentime.jobs"
+STATE_FILE="$PREFS/com.disable-screentime.state"
+ORIG_FILE="$PREFS/com.disable-screentime.orig"
+PAUSE_FILE="$PREFS/com.disable-screentime.pause"
 PATCHES_DEST="/Library/Scripts/patches"
 
 red()   { printf '\033[31m%s\033[0m\n' "$1"; }
@@ -208,9 +216,11 @@ fi
 # ---------------------------------------------------------------------------
 blue "==> Removing daemon and installed files"
 launchctl bootout "system/$DAEMON_LABEL" >/dev/null 2>&1 || true
-rm -f "$DAEMON_DEST" "$SCRIPT_DEST" "$SCOPE_FILE" "$JOBS_FILE"
+launchctl bootout "system/$RESUME_LABEL" >/dev/null 2>&1 || true
+rm -f "$DAEMON_DEST" "$RESUME_PLIST" "$SCRIPT_DEST" "$TUI_DEST" "$MSTR_BIN"
+rm -f "$SCOPE_FILE" "$JOBS_FILE" "$STATE_FILE" "$ORIG_FILE" "$PAUSE_FILE"
 rm -rf "$PATCHES_DEST"
-green "  [ok] $DAEMON_LABEL unloaded; installed files removed"
+green "  [ok] $DAEMON_LABEL unloaded; installed files, mstr command and state removed"
 
 # ---------------------------------------------------------------------------
 # 5. Report

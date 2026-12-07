@@ -31,6 +31,10 @@
 #   --manual   choose individual services interactively (same as option 6).
 #   --jobs=label,label   the manual selection, for scripts; implies
 #              --scope=custom.
+#   --ref=<tag>  install exactly this tag: no pull, and refuse to run if the
+#              clone is not already on it, so a known-good release is repeatable.
+#   --allow-managed  continue on an MDM-enrolled Mac. Without it the installer
+#              refuses: a school/employer owns that policy, not this account.
 #   --list     print every service MSTR can touch (kind, label, scopes, name)
 #              and exit. Read-only, no root needed.
 #   --ui       build this Mac's status page into ~/Library/Caches/MSTR and open
@@ -52,7 +56,7 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-VERSION="1.4.0"
+VERSION="1.5.0"
 # safe.directory only for this one path: as root, git otherwise refuses a
 # user-owned repo with "dubious ownership" and the stamp would read "unknown".
 COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -60,8 +64,12 @@ COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 
 SCRIPT_DEST="/Library/Scripts/disable-screentime.sh"
 DAEMON_DEST="/Library/LaunchDaemons/com.disable-screentime.plist"
 DAEMON_LABEL="com.disable-screentime"
-SCOPE_FILE="/Library/Preferences/com.disable-screentime.scope"
-JOBS_FILE="/Library/Preferences/com.disable-screentime.jobs"
+TUI_DEST="/Library/Scripts/mstr-tui.sh"
+MSTR_BIN="/usr/local/bin/mstr"
+PREFS="${MSTR_PREFS:-/Library/Preferences}"
+SCOPE_FILE="$PREFS/com.disable-screentime.scope"
+JOBS_FILE="$PREFS/com.disable-screentime.jobs"
+STATE_FILE="$PREFS/com.disable-screentime.state"
 PATCHES_DEST="/Library/Scripts/patches"
 
 red()   { printf '\033[31m%s\033[0m\n' "$1"; }
@@ -81,6 +89,8 @@ ui=0
 list=0
 scope=""
 manual_jobs=""
+allow_managed=0
+ref=""
 for arg in "$@"; do
     case "$arg" in
         --debug)   debug=1 ;;
@@ -90,6 +100,8 @@ for arg in "$@"; do
         --ui)      ui=1 ;;
         --list)    list=1 ;;
         --manual)  scope=custom ;;
+        --allow-managed) allow_managed=1 ;;
+        --ref=*)   ref=${arg#--ref=} ;;
         --scope=*) scope=${arg#--scope=} ;;
         --jobs=*)  manual_jobs=${arg#--jobs=} ;;
         *)
@@ -104,6 +116,25 @@ case "$scope" in
     ""|all|screentime|family|signout|everything|custom) ;;
     *) red "Invalid scope: $scope (use all, screentime, family, signout, everything or custom)"; exit 1 ;;
 esac
+# --ref pins a release: never pull away from it, and refuse to run when the
+# clone is somewhere else, so "the version that worked" can be reproduced.
+if [[ -n "$ref" ]]; then
+    pull=0
+    want=$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --verify "${ref}^{commit}" 2>/dev/null || true)
+    have=$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse HEAD 2>/dev/null || true)
+    if [[ -z "$want" ]]; then
+        red "  [fail] unknown ref: $ref"
+        dim   "         tags in this clone: $(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" tag -l | tr '\n' ' ')"
+        exit 1
+    fi
+    if [[ "$want" != "$have" ]]; then
+        red "  [fail] this clone is at $COMMIT, not $ref"
+        dim   "         git -C \"$SRC_DIR\" fetch --tags && git -C \"$SRC_DIR\" checkout $ref"
+        exit 1
+    fi
+    green "  [ok] pinned to $ref ($COMMIT)"
+fi
+
 MANUAL_JOBS=""
 if [[ -n "$manual_jobs" ]]; then
     MANUAL_JOBS=$(printf '%s' "$manual_jobs" | tr ',' '\n' | sed '/^$/d')
@@ -315,6 +346,23 @@ family_minor() {
         }'
 }
 
+# Other real local accounts: the patch is system-wide, so a second person on
+# this Mac loses Screen Time too. A warning, never a blocker.
+other_users() {
+    local me
+    me=$(id -un)
+    dscl . -list /Users UniqueID 2>/dev/null \
+        | awk -v me="$me" '$2 >= 501 && $2 < 65534 && $1 != me && $1 !~ /^_/ { print $1 }'
+}
+multiuser_notice() {
+    local others
+    others=$(other_users | tr '\n' ' ' | sed 's/ *$//')
+    [[ -n "$others" ]] || return 1
+    dim "  [..] other accounts on this Mac: $others"
+    dim "       The patch is system-wide: they lose Screen Time too."
+    return 0
+}
+
 # The one explanation both --check and a refused option 4 need. Prints nothing
 # and returns 1 when the account is not a minor.
 minor_notice() {
@@ -422,6 +470,13 @@ fdesetup status 2>/dev/null | grep -q 'FileVault is Off' || fv_off=0
 debug "fdesetup status -> $(fdesetup status 2>&1 | tr '\n' ';')"
 debug "boot volume: $(mount | awk '$3 == "/"')"
 
+# A Mac enrolled by a school or employer is not this account's to re-configure:
+# MSTR would be fighting the organization's policy and can break enrolment.
+managed=0
+enrollment="$(profiles status -type enrollment 2>/dev/null || true)"
+grep -qi 'MDM enrollment:[[:space:]]*Yes' <<<"$enrollment" && managed=1
+debug "profiles status: $(tr '\n' ';' <<<"$enrollment") | managed=$managed"
+
 # --list: the catalogue the patch files describe, one service per line. This is
 # also what README's table and the terminal app show.
 if [[ "$list" -eq 1 ]]; then
@@ -472,6 +527,14 @@ if [[ "$check_only" -eq 1 ]]; then
     else
         red "  [!!] FileVault: on -- Authenticated Root cannot be disabled until it is off"
     fi
+    if [[ "$managed" -eq 1 ]]; then
+        red "  [!!] this Mac is enrolled with an MDM server (school/employer policy)"
+        dim "         MSTR refuses unless --allow-managed is passed on purpose."
+        result=2
+    else
+        green "  [ok] not managed by an MDM server"
+    fi
+    multiuser_notice || true
 
     # Ask this clone's patch script; it reads the live system and changes nothing.
     if bash "$SRC_DIR/lib/disable-screentime.sh" --check --scope="$scope" >/dev/null 2>&1; then
@@ -480,6 +543,15 @@ if [[ "$check_only" -eq 1 ]]; then
     else
         patched=0
         dim   "  [..] patch: not applied in the running snapshot"
+    fi
+
+    if [[ -f "$STATE_FILE" ]] && grep -q '^pending=1' "$STATE_FILE" 2>/dev/null; then
+        if [[ "$patched" -eq 1 ]]; then
+            dim   "  [..] sealed snapshot is running now (the reboot landed)"
+        else
+            red   "  [..] a sealed snapshot is waiting for a reboot"
+            dim   "         Until then this session still runs the old snapshot."
+        fi
     fi
 
     if [[ -f "$SCRIPT_DEST" && -f "$DAEMON_DEST" ]] \
@@ -608,6 +680,17 @@ green "  [ok] SIP filesystem protections: disabled"
 green "  [ok] Authenticated Root: disabled"
 dim  "  [..] macOS $os_version ($(uname -m))"
 
+if [[ "$managed" -eq 1 && "$allow_managed" -eq 0 ]]; then
+    red "  [fail] this Mac is enrolled with an MDM server."
+    plain "         A school or employer sets that policy; MSTR would be turning off"
+    plain "         controls the organization owns, which can break enrolment."
+    plain "         If the Mac is really yours and you accept that, re-run with:"
+    dim   "           sudo bash install.sh --allow-managed"
+    exit 1
+fi
+[[ "$managed" -eq 1 ]] && dim "  [..] managed Mac: continuing because --allow-managed was given"
+multiuser_notice || true
+
 # Ask before anything is installed or patched.
 resolve_scope 1
 
@@ -668,6 +751,12 @@ install_file() {   # src dest mode
 
 install_file "$SRC_DIR/lib/disable-screentime.sh"        "$SCRIPT_DEST" 755
 install_file "$SRC_DIR/lib/com.disable-screentime.plist" "$DAEMON_DEST" 644
+
+# The terminal app and the mstr command are installed too: `install.sh --ui`
+# uses the clone, but after this they keep working without it.
+install -d -m 755 /usr/local/bin
+install_file "$SRC_DIR/lib/mstr-tui.sh" "$TUI_DEST" 755
+install_file "$SRC_DIR/bin/mstr"        "$MSTR_BIN" 755
 
 # The patch records next to the script: the daemon reads them on every boot to
 # know what its saved scope means, so they are installed, not copied ad hoc.
@@ -762,6 +851,7 @@ else
     echo "  your Mac for you."
 fi
 echo
+dim "From any terminal: mstr (the app), mstr --log (daemon log), sudo mstr pause 2h"
 dim "Keep SIP and Authenticated Root disabled: the daemon needs them to re-apply"
 dim "the patch after macOS updates. After an update, Screen Time may be live for"
 dim "exactly one boot while the daemon re-seals; the next boot is clean."

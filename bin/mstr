@@ -1,0 +1,259 @@
+#!/bin/bash
+#
+# mstr -- MSTR from any terminal.
+#
+# Installed to /usr/local/bin/mstr by install.sh, next to the terminal app in
+# /Library/Scripts, so it keeps working if the clone is moved or deleted.
+#
+#   mstr                   open the terminal app (install.sh --ui does the same)
+#   sudo mstr apply        switch off the saved scope again
+#   sudo mstr apply --jobs=com.apple.ScreenTimeAgent,com.apple.familycircled
+#                          switch off exactly those services
+#   sudo mstr pause 2h     re-enable everything now, re-apply automatically at
+#                          the expiry (30m, 2h, 1d, 90s)
+#   sudo mstr resume       end a pause early
+#   mstr --log             last lines of the boot daemon log and its state
+#
+# Exit codes: 0 = done, 1 = error (including "needs root").
+
+set -uo pipefail
+
+PREFS="${MSTR_PREFS:-/Library/Preferences}"
+SCOPE_FILE="$PREFS/com.disable-screentime.scope"
+JOBS_FILE="$PREFS/com.disable-screentime.jobs"
+STATE_FILE="$PREFS/com.disable-screentime.state"
+PAUSE_FILE="$PREFS/com.disable-screentime.pause"
+RESUME_LABEL=com.disable-screentime.resume
+RESUME_PLIST="/Library/LaunchDaemons/$RESUME_LABEL.plist"
+DAEMON_LABEL=com.disable-screentime
+LOG_FILE=/var/log/disable-screentime.log
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB=/Library/Scripts/disable-screentime.sh
+TUI=/Library/Scripts/mstr-tui.sh
+# Run straight from a clone (bin/mstr) and that clone's files are used, so the
+# command behaves like the code next to it. Installed at /usr/local/bin/mstr,
+# ../lib does not exist and the /Library copies are used.
+if [[ -f "$HERE/../lib/disable-screentime.sh" ]]; then
+    LIB="$(cd "$HERE/.." && pwd)/lib/disable-screentime.sh"
+fi
+if [[ -f "$HERE/../lib/mstr-tui.sh" ]]; then
+    TUI="$(cd "$HERE/.." && pwd)/lib/mstr-tui.sh"
+fi
+
+red()   { printf '\033[31m%s\033[0m\n' "$1"; }
+green() { printf '\033[32m%s\033[0m\n' "$1"; }
+dim()   { printf '\033[2m%s\033[0m\n' "$1"; }
+
+usage() {
+    cat <<'EOF'
+mstr -- see and control what MSTR has switched off.
+
+  mstr                     open the terminal app
+  sudo mstr apply          apply the saved scope now
+  sudo mstr apply --jobs=a,b
+                           apply exactly these services (see mstr --list-jobs)
+  sudo mstr pause 2h       re-enable everything for 2h, then re-apply itself
+  mstr pause 2h --dry-run  show what that would do, change nothing
+  sudo mstr resume         end a pause early
+  mstr --log               boot daemon log and state
+  mstr --list-jobs         every service, its scopes and what it is
+  mstr --help              this text
+EOF
+}
+
+need_root() {
+    [[ "$(id -u)" -eq 0 ]] && return 0
+    red "This needs root: sudo mstr $*"
+    exit 1
+}
+
+saved_scope() {
+    local s=""
+    [[ -r "$SCOPE_FILE" ]] && s=$(tr -d '[:space:]' < "$SCOPE_FILE" 2>/dev/null || true)
+    case "$s" in
+        all|screentime|family|signout|everything|custom) printf '%s' "$s" ;;
+        *) printf 'all' ;;
+    esac
+}
+
+duration_seconds() {
+    local d="${1:-}"
+    case "$d" in
+        *s) [[ "${d%s}" =~ ^[0-9]+$ ]] && echo "$(( ${d%s} ))" ;;
+        *m) [[ "${d%m}" =~ ^[0-9]+$ ]] && echo "$(( ${d%m} * 60 ))" ;;
+        *h) [[ "${d%h}" =~ ^[0-9]+$ ]] && echo "$(( ${d%h} * 3600 ))" ;;
+        *d) [[ "${d%d}" =~ ^[0-9]+$ ]] && echo "$(( ${d%d} * 86400 ))" ;;
+        *)  [[ "$d" =~ ^[0-9]+$ ]] && echo "$d" ;;
+    esac
+}
+
+write_pref() {   # value file
+    printf '%s\n' "$1" > "$2" || { red "could not write $2"; exit 1; }
+    chmod 644 "$2" 2>/dev/null || true
+    chown root:wheel "$2" 2>/dev/null || true
+}
+
+show_log() {
+    local state
+    state=$(launchctl print "system/$DAEMON_LABEL" 2>/dev/null \
+        | awk -F' = ' '/last exit code/ { print "last exit " $2; exit }')
+    dim "daemon ${state:-not loaded}"
+    if [[ -f "$LOG_FILE" ]]; then
+        dim "$LOG_FILE (last 25 lines)"
+        tail -n 25 "$LOG_FILE"
+    else
+        dim "no log at $LOG_FILE yet"
+    fi
+    if [[ -f "$STATE_FILE" ]]; then
+        dim "$(sed 's/^/  /' "$STATE_FILE")"
+        grep -q '^pending=1' "$STATE_FILE" 2>/dev/null && red "reboot pending: a sealed snapshot is waiting"
+    fi
+    if [[ -f "$PAUSE_FILE" ]]; then
+        dim "paused until $(date -r "$(tr -dc '0-9' < "$PAUSE_FILE")" '+%Y-%m-%d %H:%M' 2>/dev/null)"
+    fi
+}
+
+do_apply() {
+    need_root apply
+    local jobs="" scope="" label
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --jobs=*)  jobs=${1#--jobs=} ;;
+            --scope=*) scope=${1#--scope=} ;;
+            *) red "unknown option for apply: $1"; exit 1 ;;
+        esac
+        shift
+    done
+    if [[ -n "$jobs" ]]; then
+        # Fail before touching anything if a label is not in the catalogue.
+        while read -r label; do
+            [[ -n "$label" ]] || continue
+            if ! bash "$LIB" --list | cut -f2 | grep -qx "$label"; then
+                red "unknown service: $label (see mstr --list-jobs)"
+                exit 1
+            fi
+        done <<<"$(printf '%s' "$jobs" | tr ',' '\n')"
+        printf '%s\n' "$jobs" | tr ',' '\n' | sed '/^$/d' > "$JOBS_FILE" \
+            || { red "could not write $JOBS_FILE"; exit 1; }
+        chmod 644 "$JOBS_FILE" 2>/dev/null || true
+        chown root:wheel "$JOBS_FILE" 2>/dev/null || true
+        write_pref custom "$SCOPE_FILE"
+        scope=custom
+    fi
+    [[ -n "$scope" ]] || scope=$(saved_scope)
+    bash "$LIB" --scope="$scope"
+}
+
+resume_plist() {   # epoch
+    local end="$1" mon day hour min
+    mon=$(date -r "$end" '+%m' | sed 's/^0*//');  [[ -n "$mon"  ]] || mon=0
+    day=$(date -r "$end" '+%d' | sed 's/^0*//');  [[ -n "$day"  ]] || day=0
+    hour=$(date -r "$end" '+%H' | sed 's/^0*//'); [[ -n "$hour" ]] || hour=0
+    min=$(date -r "$end" '+%M' | sed 's/^0*//');  [[ -n "$min"  ]] || min=0
+    cat > "$RESUME_PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>$RESUME_LABEL</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/usr/local/bin/mstr</string>
+        <string>resume</string>
+        <string>--if-due</string>
+    </array>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Month</key><integer>$mon</integer>
+        <key>Day</key><integer>$day</integer>
+        <key>Hour</key><integer>$hour</integer>
+        <key>Minute</key><integer>$min</integer>
+    </dict>
+</dict>
+</plist>
+PLIST
+    chmod 644 "$RESUME_PLIST" 2>/dev/null || true
+    chown root:wheel "$RESUME_PLIST" 2>/dev/null || true
+    launchctl bootout "system/$RESUME_LABEL" >/dev/null 2>&1 || true
+    launchctl bootstrap system "$RESUME_PLIST" >/dev/null 2>&1 || true
+}
+
+do_pause() {
+    local secs end scope dry=0 arg
+    for arg in "$@"; do [[ "$arg" == "--dry-run" ]] && dry=1; done
+    [[ "$1" == "--dry-run" ]] && shift
+    secs=$(duration_seconds "${1:-}") || secs=""
+    if [[ -z "$secs" || "$secs" -le 0 ]]; then
+        red "usage: sudo mstr pause 30m|2h|1d [--dry-run]"
+        exit 1
+    fi
+    end=$(( $(date +%s) + secs ))
+    scope=$(saved_scope)
+    if [[ "$dry" -eq 1 ]]; then
+        dim "would pause until $(date -r "$end" '+%Y-%m-%d %H:%M') (scope: $scope)"
+        dim "would run: bash $LIB --enable --scope=$scope"
+        dim "would schedule: $RESUME_PLIST at that minute"
+        exit 0
+    fi
+    need_root pause
+    write_pref "$end" "$PAUSE_FILE"
+    green "Paused until $(date -r "$end" '+%Y-%m-%d %H:%M') -- re-enabling [$scope] now"
+    if ! bash "$LIB" --enable --scope="$scope"; then
+        red "could not re-enable; the pause stamp was left in place so the daemon keeps skipping"
+        exit 1
+    fi
+    resume_plist "$end"
+    echo
+    dim "MSTR re-applies itself at the expiry (job $RESUME_LABEL), and the boot"
+    dim "daemon respects the pause. End it early with: sudo mstr resume"
+}
+
+do_resume() {
+    need_root resume
+    local if_due=0 end now scope
+    [[ "${1:-}" == "--if-due" ]] && if_due=1
+    end=$(tr -dc '0-9' < "$PAUSE_FILE" 2>/dev/null || true)
+    now=$(date +%s)
+    if [[ -n "$end" && "$now" -lt "$end" && "$if_due" -eq 1 ]]; then
+        exit 0
+    fi
+    launchctl bootout "system/$RESUME_LABEL" >/dev/null 2>&1 || true
+    rm -f "$RESUME_PLIST" "$PAUSE_FILE"
+    scope=$(saved_scope)
+    green "Resuming -- applying [$scope]"
+    bash "$LIB" --scope="$scope"
+}
+
+case "${1:-}" in
+    "")
+        exec bash "$TUI"
+        ;;
+    --help|-h|help)
+        usage
+        ;;
+    --log|log)
+        show_log
+        ;;
+    --list-jobs|list)
+        bash "$LIB" --list | awk -F'\t' 'BEGIN { printf "%-7s %-34s %-30s %s\n", "KIND", "LABEL", "SCOPES", "WHAT IT IS" }
+                                       { printf "%-7s %-34s %-30s %s\n", $1, $2, $3, $4 }'
+        ;;
+    apply)
+        shift
+        do_apply "$@"
+        ;;
+    pause)
+        shift
+        do_pause "$@"
+        ;;
+    resume)
+        shift
+        do_resume "$@"
+        ;;
+    *)
+        exec bash "$TUI" "$@"
+        ;;
+esac
