@@ -46,13 +46,15 @@ so.
 
 ### Staying up to date
 
-`install.sh` pulls the newest commit before it does anything and restarts itself
-on that code, so a clone that is behind never installs an older version than the
-one on GitHub. The pull is best effort and never blocks an install: offline, a
-dirty tree, a detached HEAD or no git credentials for this private repo all
-print `update check failed` and carry on with the commit you have.
+`install.sh` and `uninstall.sh` both pull the newest commit before they do
+anything and restart themselves on that code, so a clone that is behind never
+installs — or uninstalls — with an older job list than the one on GitHub. The
+pull is best effort and never blocks either script: offline, a dirty tree, a
+detached HEAD or no git credentials for this private repo all print
+`update check failed` and carry on with the commit you have.
 
-`--no-pull` skips the check; `--check` and `--version` never touch the network.
+`--no-pull` skips the check in either script; `--check` and `--version` never
+touch the network.
 
 ### Choosing what to disable
 
@@ -275,8 +277,10 @@ Run it from a clone of the repo — the reverse patch lives in `lib/`:
 sudo bash /tmp/mstr/uninstall.sh
 ```
 
-It asks what to bring back first, the same three choices in reverse, with your
-installed choice preselected:
+Like the installer, it pulls the newest commit first and restarts on it, so it
+never runs a stale job list (best effort — see
+[Staying up to date](#staying-up-to-date)). Then it asks what to bring back, the
+same three choices in reverse, with your installed choice preselected:
 
 ```
 What should MSTR re-enable?
