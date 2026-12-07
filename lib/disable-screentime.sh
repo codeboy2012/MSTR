@@ -40,15 +40,24 @@ SCREEN_AGENTS="com.apple.ScreenTimeAgent
 com.apple.ScreenTimeSettingsAgent
 com.apple.UsageTrackingAgent"
 
-# Family Controls: parental controls, their UI agent, ask/approval notifications
-# and the managed-settings enforcer they share. Left alone on purpose:
-# com.apple.familycircled, which is iCloud Family Sharing (purchases, sharing),
-# not parental controls.
+# Family Controls: parental controls, their UI agents, ask/approval
+# notifications, the managed-settings enforcer and Family Circle. familycircled
+# is what makes the Mac aware it is in a family, which is also what gates the
+# Apple Account "Sign Out" button; it carries iCloud Family Sharing data too, so
+# disabling it turns the Family pane off as well.
 FAMILY_AGENTS="com.apple.FamilyControlsAgent
 com.apple.familycontrols.useragent
 com.apple.familynotificationd
-com.apple.ManagedSettingsAgent"
+com.apple.ManagedSettingsAgent
+com.apple.familycircled"
 FAMILY_DAEMONS="com.apple.familycontrols"
+
+# On macOS 15+ restrictions (Screen Time limits, family controls) arrive as
+# declarations through RemoteManagement, not only through the legacy agents
+# above; disabling these stops the store being served and enforced. Needed by
+# both scopes, since RemoteManagement carries Screen Time settings too.
+MANAGED_AGENTS="com.apple.RemoteManagementAgent"
+MANAGED_DAEMONS="com.apple.remotemanagementd"
 
 say() { echo "disable-screentime: $*"; }
 
@@ -79,9 +88,12 @@ case "$scope" in
 esac
 
 case "$scope" in
-    all)        AGENT_JOBS="$SCREEN_AGENTS $FAMILY_AGENTS"; DAEMON_JOBS="$FAMILY_DAEMONS" ;;
-    screentime) AGENT_JOBS="$SCREEN_AGENTS";                DAEMON_JOBS="" ;;
-    family)     AGENT_JOBS="$FAMILY_AGENTS";                DAEMON_JOBS="$FAMILY_DAEMONS" ;;
+    all)        AGENT_JOBS="$SCREEN_AGENTS $FAMILY_AGENTS $MANAGED_AGENTS"
+                DAEMON_JOBS="$FAMILY_DAEMONS $MANAGED_DAEMONS" ;;
+    screentime) AGENT_JOBS="$SCREEN_AGENTS $MANAGED_AGENTS"
+                DAEMON_JOBS="$MANAGED_DAEMONS" ;;
+    family)     AGENT_JOBS="$FAMILY_AGENTS $MANAGED_AGENTS"
+                DAEMON_JOBS="$FAMILY_DAEMONS $MANAGED_DAEMONS" ;;
 esac
 
 debug() { # magenta, stderr, always exits 0 so the caller's status is unaffected

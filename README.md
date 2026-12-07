@@ -223,11 +223,21 @@ System volume:
 | `com.apple.familycontrols.useragent` | LaunchAgents | The per-user family agent, i.e. family Screen Time features in your session | Family Controls |
 | `com.apple.familynotificationd` | LaunchAgents | "Ask for more time" / approval notifications | Family Controls |
 | `com.apple.ManagedSettingsAgent` | LaunchAgents | Enforcement of managed settings: Screen Time limits and MDM restrictions | Family Controls |
+| `com.apple.familycircled` | LaunchAgents | Family Circle: the Mac knowing it is in a family, which is what gates the Apple Account **Sign Out** button | Family Controls |
+| `com.apple.remotemanagementd` | LaunchDaemons | Serves the declaration store that carries Screen Time and family restrictions on macOS 15+ | Both |
+| `com.apple.RemoteManagementAgent` | LaunchAgents | Per-user side of that store; feeds `ManagedSettingsSubscriber`, which enforces it | Both |
 
-`com.apple.familycircled` is deliberately **not** touched: that is iCloud Family
-Sharing (purchases, shared subscriptions), not parental controls. Disabling
-`ManagedSettingsAgent` also stops managed-settings restrictions from being
-enforced — there are none on this Mac (no MDM, no configuration profiles).
+On macOS 15 and later, restrictions are delivered as declarations through
+`RemoteManagement`, not only through the legacy Screen Time and family agents,
+so the patch disables that pair as well — that is what actually stops limits and
+the sign-out block still being enforced after the old agents are gone.
+
+`familycircled` also carries iCloud Family Sharing data (shared purchases,
+shared subscriptions, the Family pane), so with Family Controls in scope those
+stop working too — the account stays in the family, this Mac just stops
+treating itself as a family device. Disabling `ManagedSettingsAgent` and the
+RemoteManagement pair also stops managed-settings restrictions being enforced;
+there are none here (no MDM, no configuration profiles).
 
 macOS reads each plist at boot; `Disabled=true` means the agent never starts. But
 those plists sit inside the sealed snapshot, so the patch script:
