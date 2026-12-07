@@ -30,9 +30,20 @@ restart once.
 | **App Store → Purchased → Family** | The family purchase list may be empty or go stale (your own purchases are fine) |
 | **Managed settings / MDM restrictions** | Not enforced (a personal Mac has none) |
 
-The **Sign Out** button in your Apple Account pane comes *back*: on a family Mac
-with Screen Time on, macOS hides it so a child can't slip out of the account.
-That is usually the clearest sign the patch worked.
+The **Sign Out** button in your Apple Account pane usually comes *back*: on a
+family Mac with Screen Time on, macOS hides it so a child can't slip out of the
+account. That is usually the clearest sign the patch worked.
+
+**One case no local patch can fix:** if this Apple Account is a **child or teen
+account that a parent manages**, Apple itself refuses the sign-out, and the
+button stays grey however much is stopped on this Mac — there is simply nothing
+left here to switch off. You can tell: open the Family pane; if this account is
+not the `Organizer` (a minor account is marked as a child/teen), the block is
+Apple's, in the cloud. Either the parent turns off Screen Time for this person
+(Family Sharing → the member → Screen Time → Turn Off Screen Time), or you
+remove this Mac from the account — appleid.apple.com → Sign-In & Security →
+Devices → this Mac → **Remove from Account** — which signs it out remotely
+without using the greyed button.
 
 If that button is the **only** thing you want back, choose option 4,
 *Sign Out only* — Screen Time keeps working and just the Mac's family awareness
@@ -181,6 +192,10 @@ Choosing it adds one header above the notice every option shows:
 That is deliberate: its effects reach past the Screen Time settings on this Mac,
 so it should never be flipped by accident.
 
+It removes the **local** reason the button is grey. If this is a parent-managed
+child/teen account, Apple still refuses the sign-out and only the organizer can
+change that — see the note at the top of this file.
+
 ### Everything
 
 Option 5 is the widest: everything in options 1–4 **plus** the three
@@ -256,7 +271,9 @@ Signs it worked, after the restart:
 
 - **System Settings → Screen Time** has nothing to show, and limits/downtime are
   gone;
-- **System Settings → your name → Sign Out** is available again;
+- **System Settings → your name → Sign Out** is available again — unless this
+  is a parent-managed child/teen account, where Apple keeps it grey (see
+  *You lose this* at the top);
 - `ps aux | grep parentalcontrol` prints nothing but the `grep` itself.
 
 ---
