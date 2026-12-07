@@ -192,9 +192,12 @@ Choosing it adds one header above the notice every option shows:
 That is deliberate: its effects reach past the Screen Time settings on this Mac,
 so it should never be flipped by accident.
 
-It removes the **local** reason the button is grey. If this is a parent-managed
-child/teen account, Apple still refuses the sign-out and only the organizer can
-change that — see the note at the top of this file.
+It removes the **local** reason the button is grey. Apple lists two of those on
+the device, and both stop being enforced once the services above are off: a
+**Screen Time passcode**, and **Content & Privacy Restrictions → Allow Changes to
+Settings → Accounts** set to *Don't Allow*. Its third case — *a child in a Family
+Sharing group* — is the one below: a child's passcode and limits must be changed
+on the organizer's device, so nothing on this Mac can move that button.
 
 On such an account MSTR **refuses option 4** instead of running it (and `--check`
 reports it as not applicable, exit `2`): turning off Family Circle cannot move
