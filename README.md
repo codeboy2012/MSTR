@@ -245,7 +245,10 @@ file keep working if the clone is moved or deleted:
 for: it re-enables the jobs now, records the expiry, schedules a one-shot
 LaunchDaemon for that minute, and the boot daemon skips patching while the pause
 is live. When the time is up MSTR re-applies the saved scope by itself. A reboot
-during the pause does not cancel it.
+during the pause does not cancel it. The expiry job is set for the first minute
+after the time you asked for, and if launchd ever runs it early it re-aims itself
+instead of ending the pause. If re-enabling fails, no pause is recorded, so the
+daemon simply patches again.
 
 `mstr --log` is the quickest answer to "did the daemon run after the update?":
 it shows the last 25 lines of `/var/log/disable-screentime.log`, the daemon's
@@ -352,6 +355,17 @@ snapshot, removes the daemon, the patch script, the patch records and the saved
 scope, and says when a reboot is needed. It never reboots for you. `--scope=` and
 the manual selection work the same way as in the installer.
 
+To see what the restore will do before committing to it:
+
+```bash
+sudo bash uninstall.sh --dry-run
+```
+
+It needs no root and changes nothing. For each service it prints `keep` (it was
+already disabled before MSTR, so it stays that way) or `re-enable` (MSTR disabled
+it, so it comes back), then the files a real run would remove, and whether that
+run would need a reboot.
+
 Re-enabling only takes effect on the next boot. To restore the security
 protections afterwards, in Recovery: `csrutil enable` and
 `csrutil authenticated-root enable`, then turn FileVault back on.
@@ -393,6 +407,7 @@ patches/NN-<label>.patch       one file per launchd job: ids, scopes, descriptio
 lib/mstr-tui.sh                the terminal app (`install.sh --ui`, installed as mstr)
 bin/mstr                       the installed command: app, apply, pause/resume, --log
 tests/run.sh                   the regression suite (no root)
+tests/pause_resume.sh          the pause/resume path in a fake-root sandbox
 tests/tui_keys.py              pty driver for the terminal-app checks
 tests/shellcheck.sh            ShellCheck, skipped when not installed
 CHANGELOG.md                   what changed in each release, with tags

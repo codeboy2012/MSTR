@@ -4,6 +4,43 @@ Tags match `install.sh --version` (installer version and commit). `install.sh --
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible.
 
+## v1.6.0 — 2026-12-07
+
+### Fixed
+
+- A pause could outlive its own timer: the expiry job was scheduled for the
+  minute the expiry fell in, so it fired while `resume --if-due` still said "not
+  yet", and a `StartCalendarInterval` job does not fire twice. It is now set for
+  the first minute after the expiry; if it ever fires early it re-aims itself.
+- `mstr pause` wrote the resume job without checking that it was written or
+  loaded, so a failure there looked like a working pause that never ends. Both
+  are checked now, and the command says the pause is on but manual when the job
+  cannot be scheduled.
+- A failed re-enable left the pause stamp in place, which made the boot daemon
+  skip patching on every later run. A pause that never started is no longer
+  recorded; the daemon patches again.
+- The resume job called `/usr/local/bin/mstr` even when the pause was started
+  from a clone where that file does not exist; it now calls the command that
+  scheduled it.
+- `mstr pause` with no duration died on an unbound `$1` instead of printing the
+  usage.
+- `MSTR_LAUNCHDAEMONS` moves the expiry job, so the pause path can be run
+  against a temporary tree.
+- `uninstall.sh` read `--enable --check` backwards, so on a Mac whose sealed
+  snapshot was still patched it resealed and then said "nothing needs
+  rebooting", leaving the patch active. The note and the final warning now
+  follow the library's exit codes, and the reboot warning comes from the
+  `pending=1` the patch writes when it seals a snapshot.
+
+### Added
+
+- `sudo bash uninstall.sh --dry-run`: needs no root, changes nothing, and prints
+  the per-service restore decision (`keep`/`re-enable`), the files a real run
+  would remove, and whether it would ask for a reboot.
+- `tests/pause_resume.sh`: the pause/resume path end to end with a fake-root
+  `id`, a stub patch library, a fake `launchctl`, and temporary preferences. It
+  executes the expiry job's own `ProgramArguments`; the suite runs it.
+
 ## v1.5.3 — 2026-12-07
 
 ### Fixed

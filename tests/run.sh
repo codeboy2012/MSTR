@@ -29,7 +29,7 @@ printf 'MSTR tests -- /bin/bash %s\n' "$(/bin/bash -c 'echo $BASH_VERSION')"
 
 # ---------------------------------------------------------------------------
 section "syntax"
-for f in install.sh uninstall.sh lib/*.sh bin/mstr tests/run.sh tests/shellcheck.sh; do
+for f in install.sh uninstall.sh lib/*.sh bin/mstr tests/run.sh tests/pause_resume.sh tests/shellcheck.sh; do
     [[ -f "$f" ]] || continue
     if "$SH" -n "$f" 2>"$TMP/err"; then ok "bash -n $f"; else bad "bash -n $f: $(head -1 "$TMP/err")"; fi
 done
@@ -95,6 +95,41 @@ n=$(printf '%s\n' "$plan" | grep -c .)
 MSTR_PREFS="$TMP/prefs-empty" "$SH" install.sh --no-pull --check --scope=custom >/dev/null 2>&1
 [[ $? -eq 2 ]] && ok "install --check exits 2 for custom without a pick" \
     || bad "install --check custom exit code was not 2"
+
+# ---------------------------------------------------------------------------
+section "uninstall --dry-run"
+mkdir -p "$TMP/prefs-un"
+printf 'com.apple.ScreenTimeAgent\ttrue\ncom.apple.ScreenTimeSettingsAgent\tunset\n' \
+    > "$TMP/prefs-un/com.disable-screentime.orig"
+printf 'all\n' > "$TMP/prefs-un/com.disable-screentime.scope"
+# A launchctl that would fail loudly if a dry run ever unloaded anything.
+mkdir -p "$TMP/bin-nolaunch"
+printf '#!/bin/bash\nexit 99\n' > "$TMP/bin-nolaunch/launchctl"
+chmod +x "$TMP/bin-nolaunch/launchctl"
+cp -R "$TMP/prefs-un" "$TMP/prefs-un.before"
+out=$(PATH="$TMP/bin-nolaunch:$PATH" MSTR_PREFS="$TMP/prefs-un" \
+    "$SH" uninstall.sh --no-pull --dry-run --scope=all 2>&1)
+rc=$?
+[[ "$rc" -eq 0 ]] && ok "uninstall --dry-run runs without root" \
+    || bad "uninstall --dry-run exited $rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
+printf '%s\n' "$out" | grep -q 'Dry run' && ok "dry run says it is a dry run" \
+    || bad "dry run banner missing"
+printf '%s\n' "$out" | grep -qE 'keep +com\.apple\.ScreenTimeAgent' \
+    && ok "dry run keeps a job that was disabled before MSTR" \
+    || bad "dry run did not keep a pre-disabled job"
+printf '%s\n' "$out" | grep -qE 're-enable +com\.apple\.ScreenTimeSettingsAgent' \
+    && ok "dry run re-enables a job MSTR patched" \
+    || bad "dry run did not re-enable a patched job"
+printf '%s\n' "$out" | grep -q 'Nothing was changed' && ok "dry run says nothing changed" \
+    || bad "dry run closing line missing"
+if diff -r "$TMP/prefs-un.before" "$TMP/prefs-un" >/dev/null 2>&1; then
+    ok "dry run leaves the recorded state alone"
+else
+    bad "dry run changed the recorded state"
+fi
+printf '%s\n' "$out" | grep -q "$TMP/prefs-un/com.disable-screentime.orig" \
+    && ok "dry run lists the records it would remove" \
+    || bad "dry run did not list the records"
 
 # ---------------------------------------------------------------------------
 section "managed Mac"
@@ -177,6 +212,18 @@ rc=$?
     && ok "mstr pause --dry-run previews without root" || bad "mstr pause --dry-run failed: $out"
 bash bin/mstr pause nonsense --dry-run >/dev/null 2>&1
 [[ $? -eq 1 ]] && ok "mstr pause rejects a bad duration" || bad "mstr pause accepted a bad duration"
+
+# ---------------------------------------------------------------------------
+section "pause/resume sandbox"
+out=$("$SH" tests/pause_resume.sh 2>&1)
+rc=$?
+n=$(printf '%s\n' "$out" | grep -c '^  ok')
+if [[ "$rc" -eq 0 ]]; then
+    ok "pause/resume sandbox ($n checks)"
+else
+    bad "pause/resume sandbox ($n checks passed)"
+    printf '%s\n' "$out" | grep -E '^  (FAIL|skip)' | sed 's/^/        /'
+fi
 
 # ---------------------------------------------------------------------------
 section "shellcheck"

@@ -24,7 +24,10 @@ JOBS_FILE="$PREFS/com.disable-screentime.jobs"
 STATE_FILE="$PREFS/com.disable-screentime.state"
 PAUSE_FILE="$PREFS/com.disable-screentime.pause"
 RESUME_LABEL=com.disable-screentime.resume
-RESUME_PLIST="/Library/LaunchDaemons/$RESUME_LABEL.plist"
+# MSTR_LAUNCHDAEMONS moves the expiry job, so tests/ can exercise the whole
+# path without writing into the real /Library.
+LAUNCHD_DIR="${MSTR_LAUNCHDAEMONS:-/Library/LaunchDaemons}"
+RESUME_PLIST="$LAUNCHD_DIR/$RESUME_LABEL.plist"
 DAEMON_LABEL=com.disable-screentime
 LOG_FILE=/var/log/disable-screentime.log
 
@@ -40,6 +43,12 @@ fi
 if [[ -f "$HERE/../lib/mstr-tui.sh" ]]; then
     TUI="$(cd "$HERE/.." && pwd)/lib/mstr-tui.sh"
 fi
+# The expiry job has to call a path that still exists at that minute: this copy
+# of the command when it is not the installed one, so a pause started from a
+# clone does not schedule a job pointing at a file that was never installed.
+SELF="${BASH_SOURCE[0]}"
+case "$SELF" in /*) ;; *) SELF="$PWD/$SELF" ;; esac
+[[ -f "$SELF" ]] || SELF=/usr/local/bin/mstr
 
 red()   { printf '\033[31m%s\033[0m\n' "$1"; }
 green() { printf '\033[32m%s\033[0m\n' "$1"; }
@@ -145,13 +154,21 @@ do_apply() {
     bash "$LIB" --scope="$scope"
 }
 
-resume_plist() {   # epoch
-    local end="$1" mon day hour min
-    mon=$(date -r "$end" '+%m' | sed 's/^0*//');  [[ -n "$mon"  ]] || mon=0
-    day=$(date -r "$end" '+%d' | sed 's/^0*//');  [[ -n "$day"  ]] || day=0
-    hour=$(date -r "$end" '+%H' | sed 's/^0*//'); [[ -n "$hour" ]] || hour=0
-    min=$(date -r "$end" '+%M' | sed 's/^0*//');  [[ -n "$min"  ]] || min=0
-    cat > "$RESUME_PLIST" <<PLIST
+resume_plist() {   # end -- (re)load the one-shot job that runs `resume --if-due`
+    local end="$1" fire mon day hour min self_xml tmp
+    # launchd fires at the start of a minute. Aiming at the minute `end` falls in
+    # would run the job while --if-due still says "not yet" (any end with
+    # seconds), and a StartCalendarInterval job that fired early does not fire
+    # again -- the pause would never end. So aim at the first minute that is
+    # fully after the expiry.
+    fire=$(( (end / 60 + 1) * 60 ))
+    mon=$(date -r "$fire" '+%m' | sed 's/^0*//');  [[ -n "$mon"  ]] || mon=0
+    day=$(date -r "$fire" '+%d' | sed 's/^0*//');  [[ -n "$day"  ]] || day=0
+    hour=$(date -r "$fire" '+%H' | sed 's/^0*//'); [[ -n "$hour" ]] || hour=0
+    min=$(date -r "$fire" '+%M' | sed 's/^0*//');  [[ -n "$min"  ]] || min=0
+    self_xml=$(printf '%s' "$SELF" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+    tmp="$RESUME_PLIST.$$"
+    cat > "$tmp" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -161,7 +178,7 @@ resume_plist() {   # epoch
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
-        <string>/usr/local/bin/mstr</string>
+        <string>$self_xml</string>
         <string>resume</string>
         <string>--if-due</string>
     </array>
@@ -175,16 +192,24 @@ resume_plist() {   # epoch
 </dict>
 </plist>
 PLIST
+    if [[ ! -s "$tmp" ]] || ! mv -f "$tmp" "$RESUME_PLIST" 2>/dev/null; then
+        rm -f "$tmp"
+        red "could not write $RESUME_PLIST"
+        return 1
+    fi
     chmod 644 "$RESUME_PLIST" 2>/dev/null || true
     chown root:wheel "$RESUME_PLIST" 2>/dev/null || true
     launchctl bootout "system/$RESUME_LABEL" >/dev/null 2>&1 || true
-    launchctl bootstrap system "$RESUME_PLIST" >/dev/null 2>&1 || true
+    if ! launchctl bootstrap system "$RESUME_PLIST" >/dev/null 2>&1; then
+        red "launchd would not load $RESUME_LABEL"
+        return 1
+    fi
 }
 
 do_pause() {
     local secs end scope dry=0 arg
     for arg in "$@"; do [[ "$arg" == "--dry-run" ]] && dry=1; done
-    [[ "$1" == "--dry-run" ]] && shift
+    [[ "${1:-}" == "--dry-run" ]] && shift
     secs=$(duration_seconds "${1:-}") || secs=""
     if [[ -z "$secs" || "$secs" -le 0 ]]; then
         red "usage: sudo mstr pause 30m|2h|1d [--dry-run]"
@@ -195,17 +220,25 @@ do_pause() {
     if [[ "$dry" -eq 1 ]]; then
         dim "would pause until $(date -r "$end" '+%Y-%m-%d %H:%M') (scope: $scope)"
         dim "would run: bash $LIB --enable --scope=$scope"
-        dim "would schedule: $RESUME_PLIST at that minute"
+        dim "would schedule: $RESUME_PLIST for $(date -r "$(( (end / 60 + 1) * 60 ))" '+%Y-%m-%d %H:%M')"
         exit 0
     fi
     need_root pause
     write_pref "$end" "$PAUSE_FILE"
     green "Paused until $(date -r "$end" '+%Y-%m-%d %H:%M') -- re-enabling [$scope] now"
     if ! bash "$LIB" --enable --scope="$scope"; then
-        red "could not re-enable; the pause stamp was left in place so the daemon keeps skipping"
+        # Nothing was paused: drop the stamp so the boot daemon patches again
+        # instead of treating a failed run as a pause that never ends.
+        rm -f "$PAUSE_FILE"
+        red "could not re-enable -- no pause was started; the daemon will try again on its next run"
         exit 1
     fi
-    resume_plist "$end"
+    if ! resume_plist "$end"; then
+        echo
+        red "the pause is on, but no job will end it automatically."
+        red "End it by hand with: sudo mstr resume"
+        exit 1
+    fi
     echo
     dim "MSTR re-applies itself at the expiry (job $RESUME_LABEL), and the boot"
     dim "daemon respects the pause. End it early with: sudo mstr resume"
@@ -218,6 +251,9 @@ do_resume() {
     end=$(tr -dc '0-9' < "$PAUSE_FILE" 2>/dev/null || true)
     now=$(date +%s)
     if [[ -n "$end" && "$now" -lt "$end" && "$if_due" -eq 1 ]]; then
+        # Fired earlier than the expiry (a clock change, or launchd running the
+        # job early): keep the pause and aim the job again rather than losing it.
+        resume_plist "$end" >/dev/null 2>&1 || true
         exit 0
     fi
     launchctl bootout "system/$RESUME_LABEL" >/dev/null 2>&1 || true

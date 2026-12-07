@@ -2,7 +2,7 @@
 #
 # MSTR uninstaller -- the installer in reverse.
 #
-#     sudo bash uninstall.sh [--scope=all|screentime|family|signout|everything|custom] [--no-pull]
+#     sudo bash uninstall.sh [--scope=all|screentime|family|signout|everything|custom] [--no-pull] [--dry-run]
 #
 # Asks what to bring back (Screen Time + Family Controls, Family Controls only,
 # or Screen Time only), re-enables those jobs on the sealed System volume by
@@ -11,6 +11,10 @@
 #
 # It never reboots your Mac: re-enabling only takes effect on the next boot, and
 # it says so rather than restarting for you.
+#
+# --dry-run needs no root and changes nothing: it prints which jobs the recorded
+# original state will bring back, which ones MSTR will leave alone, and which
+# files a real run would remove. Use it to check the restore before committing.
 #
 # Jobs outside the scope you pick stay disabled. Turning them back on later means
 # running this again with a wider --scope.
@@ -49,13 +53,15 @@ dim()   { printf '\033[2m%s\033[0m\n' "$1"; }
 # ---------------------------------------------------------------------------
 scope=""
 pull=1
+dry=0
 for arg in "$@"; do
     case "$arg" in
         --scope=*) scope=${arg#--scope=} ;;
         --no-pull) pull=0 ;;
+        --dry-run) dry=1 ;;
         *)
             red "Unknown option: $arg"
-            echo "usage: sudo bash $0 [--scope=all|screentime|family|signout|everything|custom] [--no-pull]"
+            echo "usage: sudo bash $0 [--scope=all|screentime|family|signout|everything|custom] [--no-pull] [--dry-run]"
             exit 1
             ;;
     esac
@@ -141,7 +147,7 @@ pull_once() {
       git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" pull --ff-only --quiet </dev/null )
 }
 
-if [[ "$pull" -eq 1 && -d "$SRC_DIR/.git" ]]; then
+if [[ "$pull" -eq 1 && "$dry" -eq 0 && -d "$SRC_DIR/.git" ]]; then
     owner="$(stat -f '%Su' "$SRC_DIR" 2>/dev/null || echo root)"
     group="$(stat -f '%Sg' "$SRC_DIR" 2>/dev/null || echo wheel)"
     pulled=0
@@ -174,7 +180,9 @@ fi
 # ---------------------------------------------------------------------------
 # 1. Root
 # ---------------------------------------------------------------------------
-if [[ "$(id -u)" -ne 0 ]]; then
+# A dry run reads the records and the patch catalogue; it needs no root and
+# must not be stopped by the check.
+if [[ "$dry" -eq 0 && "$(id -u)" -ne 0 ]]; then
     red "Run as root: sudo bash $0"
     exit 1
 fi
@@ -197,19 +205,79 @@ if [[ ! -f "$PATCH_SRC" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
+# 2b. --dry-run: the decisions, without the changes
+# ---------------------------------------------------------------------------
+if [[ "$dry" -eq 1 ]]; then
+    blue "==> Dry run -- nothing will be changed"
+    if ! plan=$(bash "$PATCH_SRC" --restore-plan --scope="$scope"); then
+        red "  [fail] could not read the restore plan from $PATCH_SRC"
+        exit 1
+    fi
+    while IFS=$'\t' read -r label action; do
+        [[ -n "$label" ]] || continue
+        case "$action" in
+            keep)   printf '  keep       %-34s was already disabled before MSTR\n' "$label" ;;
+            enable) printf '  re-enable  %-34s\n' "$label" ;;
+        esac
+    done <<<"$plan"
+    echo
+    dim "  would remove:"
+    found=0
+    for f in "$DAEMON_DEST" "$RESUME_PLIST" "$SCRIPT_DEST" "$TUI_DEST" "$MSTR_BIN" \
+             "$SCOPE_FILE" "$JOBS_FILE" "$STATE_FILE" "$ORIG_FILE" "$PAUSE_FILE"; do
+        if [[ -e "$f" ]]; then
+            printf '    %s\n' "$f"
+            found=$((found + 1))
+        fi
+    done
+    if [[ -d "$PATCHES_DEST" ]]; then
+        printf '    %s (whole directory)\n' "$PATCHES_DEST"
+        found=$((found + 1))
+    fi
+    [[ "$found" -eq 0 ]] && dim "    (nothing is installed on this Mac)"
+    echo
+    # --enable --check: exit 0 = nothing is off in this snapshot any more.
+    if ! bash "$PATCH_SRC" --enable --check --scope="$scope" >/dev/null 2>&1; then
+        dim "  Those jobs are still off in this running snapshot, so a real run"
+        dim "  re-enables them on the System volume, reseals a snapshot and asks"
+        dim "  for one reboot."
+    elif grep -q '^pending=1' "$STATE_FILE" 2>/dev/null; then
+        dim "  This running snapshot is clean, but an earlier change is still waiting"
+        dim "  for its reboot. A real run checks the System volume first and may ask"
+        dim "  for one more."
+    else
+        dim "  They are already on in this running snapshot and nothing is pending,"
+        dim "  so a real run needs no reboot."
+    fi
+    echo
+    dim "Nothing was changed. Drop --dry-run to do it."
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------
 # 3. Re-enable those jobs (this is what needs the reboot)
 # ---------------------------------------------------------------------------
 blue "==> Re-enabling $(scope_label)"
-re_enabled=1
-bash "$PATCH_SRC" --enable --check --scope="$scope" >/dev/null 2>&1 || re_enabled=0
-if [[ "$re_enabled" -eq 1 ]]; then
-    blue "  [..] jobs are still disabled; resealing a snapshot with them enabled"
+# --enable --check exits 0 when nothing is switched off any more, 1 when at
+# least one job still is. Test it the same way the patch library documents, so
+# the note and the reboot warning match what the run actually does.
+if bash "$PATCH_SRC" --enable --check --scope="$scope" >/dev/null 2>&1; then
+    still_off=0
+else
+    still_off=1
+    blue "  [..] jobs are still off in this snapshot; resealing one with them enabled"
 fi
 
 if ! bash "$PATCH_SRC" --enable --scope="$scope"; then
     red "  [fail] could not re-enable the jobs -- nothing was removed, so the daemon is still in place"
     exit 1
 fi
+
+# The library writes pending=1 when it sealed a new boot snapshot, and 0 when
+# the running snapshot already matched. That file is the actual answer to "does
+# this need a reboot?", so read it before it gets removed below.
+reboot=0
+grep -q '^pending=1' "$STATE_FILE" 2>/dev/null && reboot=1
 
 # ---------------------------------------------------------------------------
 # 4. Remove the daemon and the installed files
@@ -226,7 +294,7 @@ green "  [ok] $DAEMON_LABEL unloaded; installed files, mstr command and state re
 # 5. Report
 # ---------------------------------------------------------------------------
 echo
-if [[ "$re_enabled" -eq 1 ]]; then
+if [[ "$reboot" -eq 1 ]]; then
     echo "  >>>>>>>>>>>>>>>>>>>>>  REBOOT REQUIRED  <<<<<<<<<<<<<<<<<<<<<"
     echo "  The re-enabled jobs start on the next boot. Until you restart, the"
     echo "  old snapshot is still running and they stay off. MSTR will not"
