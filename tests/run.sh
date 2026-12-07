@@ -116,6 +116,14 @@ PATH="$TMP/bin-users:$PATH" "$SH" install.sh --no-pull --check --scope=all >"$TM
 grep -q 'other accounts on this Mac: alex' "$TMP/users.out" \
     && ok "second account is reported" || bad "second account was not reported"
 
+mkdir -p "$TMP/bin-users1"
+printf '#!/bin/bash\nprintf "%%s 501\\n" "$(id -un)"\nprintf "root 0\\n"\n' > "$TMP/bin-users1/dscl"
+chmod +x "$TMP/bin-users1/dscl"
+PATH="$TMP/bin-users1:$PATH" SUDO_USER="$(id -un)" \
+    "$SH" install.sh --no-pull --check --scope=all >"$TMP/users1.out" 2>&1
+grep -q 'other accounts on this Mac' "$TMP/users1.out" \
+    && bad "elevated user was reported as another account" || ok "elevated user is not reported as another account"
+
 # ---------------------------------------------------------------------------
 section "terminal app"
 run_tui() {   # description keys wanted-exit wanted-file

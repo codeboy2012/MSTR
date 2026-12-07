@@ -285,7 +285,7 @@ by surprise. `bash lib/disable-screentime.sh --restore-plan` prints the plan
 tests/run.sh
 ```
 
-38 checks, no root, no reboots, no network: `bash -n` on every script, the patch
+39 checks, no root, no reboots, no network: `bash -n` on every script, the patch
 catalogue and its scope counts (5/8/1/11/14), `--status` shape, the custom-scope
 guard, the recorded-original restore plan, the MDM refusal, the second-account
 notice, and every key the terminal app understands — driven through a real pty

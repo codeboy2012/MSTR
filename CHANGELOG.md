@@ -4,6 +4,14 @@ Tags match `install.sh --version` (installer version and commit). `install.sh --
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible.
 
+## v1.5.1 — 2026-12-07
+
+### Fixed
+
+- The second-account notice counted the person who started the root run as
+  "another account". It now excludes `SUDO_USER` and system accounts, and a test
+  covers it (39 checks).
+
 ## v1.5.0 — 2026-12-07
 
 ### Added
@@ -51,6 +59,8 @@ known-good release stays reproducible.
   rejected ("invalid timeout specification"), so every arrow read an empty
   sequence. Whole-second timeout, CSI and SS3 arrows accepted, other sequences
   ignored instead of quitting.
+- The installer no longer lists the account that started the root run as
+  "another account on this Mac": it excludes SUDO_USER and system accounts.
 
 ## v1.4.0 — 2026-12-07
 
