@@ -144,22 +144,13 @@ preselects it. To answer without being asked:
 sudo bash /tmp/mstr/install.sh --scope=family   # or screentime, all, signout, everything
 ```
 
-### Only want the Sign Out button back?
-
-Option 4 targets just the part of macOS that hides **Sign Out** on a family Mac:
-the Family Circle daemon. Screen Time itself keeps working, limits and all — the
-Mac simply stops believing it belongs to a family.
-
-Choosing it prints a warning first and refuses to continue unless you type
-`yes`:
+**Whatever you choose**, the next thing it prints is this — with the middle
+sentence in **bold and underlined** on screen — and nothing is installed until
+you type `yes`:
 
 ```
-  !!  Sign Out only -- read this first
-  !!
-  !!  This turns off Family Circle, the part of macOS that makes this
-  !!  Mac aware it belongs to a family. Nothing on this Mac will report
-  !!  to Screen Time or to iCloud family services any more: no usage,
-  !!  no reports, no approvals.
+  !!  Nothing on this Mac will report to Screen Time or to iCloud
+  !!  family services any more: no usage, no reports, no approvals.
   !!
   !!  It is your Mac and your account, so it is your call -- but we are
   !!  not responsible for what you or anyone else does with that account,
@@ -169,8 +160,26 @@ Choosing it prints a warning first and refuses to continue unless you type
 Type yes to continue:
 ```
 
-That is deliberate: this is the one option whose effects reach past the Screen
-Time settings on this Mac, and it should never be flipped by accident.
+Type anything else and it exits having changed nothing. Non-interactive runs
+print the same text and carry on for you.
+
+### Only want the Sign Out button back?
+
+Option 4 targets just the part of macOS that hides **Sign Out** on a family Mac:
+the Family Circle daemon. Screen Time itself keeps working, limits and all — the
+Mac simply stops believing it belongs to a family.
+
+Choosing it adds one header above the notice every option shows:
+
+```
+  !!  Sign Out only -- read this first
+  !!
+  !!  This turns off Family Circle, the part of macOS that makes this
+  !!  Mac aware it belongs to a family.
+```
+
+That is deliberate: its effects reach past the Screen Time settings on this Mac,
+so it should never be flipped by accident.
 
 ### Everything
 
@@ -185,8 +194,8 @@ and device-management services that broker restrictions —
 - `com.apple.devicemanagementclient.managedeventsd`;
 - `com.apple.managedappdistributionagent` / `d`, `com.apple.managedcorespotlightd`.
 
-24 jobs in total. It shows the same "read this first" warning as option 4 (with
-the full list of what stops reporting) and also requires typing `yes`. Use it
+24 jobs in total. It shows its own "read this first" header above the notice every
+option shows, and also requires typing `yes`. Use it
 when you want every local mechanism that can restrict, approve or report gone,
 not just the Screen Time ones.
 

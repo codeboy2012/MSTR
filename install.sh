@@ -141,26 +141,30 @@ resolve_scope() {
     echo
 }
 
-# Sign Out only strips this Mac's family awareness. Say plainly what that means
-# and make the user type yes; nothing here should happen by accident.
-confirm_signout() {
+# Shown for every scope, not just the wide ones: whichever option you pick, this
+# Mac stops reporting to Screen Time and iCloud family services. The key sentence
+# is bold + underlined so it can't be skimmed past, and nothing is installed
+# until the user types yes.
+acknowledge() {
     local answer
-    [[ "$scope" == "signout" || "$scope" == "everything" ]] || return 0
     echo
-    if [[ "$scope" == "everything" ]]; then
+    if [[ "$scope" == "signout" ]]; then
+        echo "  !!  Sign Out only -- read this first"
+        echo "  !!"
+        echo "  !!  This turns off Family Circle, the part of macOS that makes this"
+        echo "  !!  Mac aware it belongs to a family."
+        echo "  !!"
+    elif [[ "$scope" == "everything" ]]; then
         echo "  !!  Everything -- read this first"
         echo "  !!"
         echo "  !!  This turns off Screen Time, Family Controls, Family Circle"
         echo "  !!  (which gates Sign Out), purchase approvals and the device-"
         echo "  !!  management services that carry restrictions."
-    else
-        echo "  !!  Sign Out only -- read this first"
         echo "  !!"
-        echo "  !!  This turns off Family Circle, the part of macOS that makes this"
-        echo "  !!  Mac aware it belongs to a family."
     fi
-    echo "  !!  Nothing on this Mac will report to Screen Time or to iCloud"
-    echo "  !!  family services any more: no usage, no reports, no approvals."
+    printf '  !!  \033[1;4mNothing on this Mac will report to Screen Time or to\033[0m\n'
+    printf '  !!  \033[1;4miCloud family services any more: no usage, no reports,\033[0m\n'
+    printf '  !!  \033[1;4mno approvals.\033[0m\n'
     echo "  !!"
     echo "  !!  It is your Mac and your account, so it is your call -- but we are"
     echo "  !!  not responsible for what you or anyone else does with that account,"
@@ -410,7 +414,7 @@ dim  "  [..] macOS $os_version ($(uname -m))"
 
 # Ask before anything is installed or patched.
 resolve_scope 1
-confirm_signout
+acknowledge
 dim "  [..] scope: $(scope_label)"
 
 # ---------------------------------------------------------------------------
