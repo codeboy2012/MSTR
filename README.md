@@ -44,6 +44,16 @@ access (on the Mac this was pushed from, the keychain already has them).
 Re-running it is always safe: on a patched machine it changes nothing and says
 so.
 
+### Staying up to date
+
+`install.sh` pulls the newest commit before it does anything and restarts itself
+on that code, so a clone that is behind never installs an older version than the
+one on GitHub. The pull is best effort and never blocks an install: offline, a
+dirty tree, a detached HEAD or no git credentials for this private repo all
+print `update check failed` and carry on with the commit you have.
+
+`--no-pull` skips the check; `--check` and `--version` never touch the network.
+
 ### Choosing what to disable
 
 Every interactive run asks before touching anything, with your current choice

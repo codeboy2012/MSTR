@@ -2,7 +2,7 @@
 #
 # MSTR installer -- one command, idempotent.
 #
-#     sudo bash install.sh [--debug] [--check] [--version]
+#     sudo bash install.sh [--debug] [--check] [--version] [--no-pull]
 #
 # Does everything it can in one run: checks the two macOS prerequisites,
 # installs or refreshes the patch script and the boot daemon, applies the patch
@@ -18,7 +18,13 @@
 # answer so the boot daemon re-applies the same choice after updates. Later runs
 # reuse the saved choice instead of asking again.
 #
+# Before doing anything it pulls the newest commit and restarts itself on that
+# code, so a clone that is behind never installs an older version than the one on
+# GitHub. The pull is best effort: offline, no credentials, local edits or a
+# detached HEAD just mean "carry on with the code we have".
+#
 # Flags (all optional, none change what a plain run installs):
+#   --no-pull  skip the update check; use the clone exactly as it is.
 #   --scope=all|screentime|family   skip the question and pick directly.
 #   --check    read-only readiness report, no changes. Exit 0 = already
 #              applied, 1 = can be applied, 2 = blocked by a prerequisite.
@@ -59,16 +65,18 @@ plain() { printf '%s\n' "$1"; }
 debug=0
 check_only=0
 show_version=0
+pull=1
 scope=""
 for arg in "$@"; do
     case "$arg" in
         --debug)   debug=1 ;;
         --check)   check_only=1 ;;
         --version) show_version=1 ;;
+        --no-pull) pull=0 ;;
         --scope=*) scope=${arg#--scope=} ;;
         *)
             red "Unknown option: $arg"
-            echo "usage: sudo bash $0 [--debug] [--check] [--version] [--scope=all|screentime|family]"
+            echo "usage: sudo bash $0 [--debug] [--check] [--version] [--no-pull] [--scope=all|screentime|family]"
             exit 1
             ;;
     esac
@@ -143,6 +151,46 @@ if [[ "$show_version" -eq 1 ]]; then
     plain "MSTR installer $VERSION (commit $COMMIT)"
     plain "source: $SRC_DIR"
     exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Self-update: pull the newest commit, then restart on it.
+# Best effort only -- a failure here never stops an install. --check and
+# --version stay offline and never touch the working tree.
+# ---------------------------------------------------------------------------
+pull_once() {
+    ( export GIT_TERMINAL_PROMPT=0
+      git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" pull --ff-only --quiet </dev/null )
+}
+
+if [[ "$check_only" -eq 0 && "$pull" -eq 1 && -d "$SRC_DIR/.git" ]]; then
+    owner="$(stat -f '%Su' "$SRC_DIR" 2>/dev/null || echo root)"
+    group="$(stat -f '%Sg' "$SRC_DIR" 2>/dev/null || echo wheel)"
+    pulled=0
+    dim "  [..] checking for updates"
+    if pull_once >/dev/null 2>&1; then
+        pulled=1
+    elif [[ "$owner" != "root" ]] && command -v sudo >/dev/null 2>&1; then
+        # root cannot read the user's login keychain; the clone's owner can.
+        if ( export GIT_TERMINAL_PROMPT=0
+             sudo -n -u "$owner" -H git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" \
+                 pull --ff-only --quiet </dev/null ) >/dev/null 2>&1; then
+            pulled=1
+        fi
+    fi
+    if [[ "$pulled" -eq 1 ]]; then
+        if [[ "$owner" != "root" ]]; then
+            chown -R "$owner:$group" "$SRC_DIR" 2>/dev/null || true
+        fi
+        after="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+        if [[ "$after" != "$COMMIT" ]]; then
+            green "  [ok] updated $COMMIT -> $after, restarting on the new version"
+            exec /bin/bash "$0" "$@"
+        fi
+        dim "  [ok] already up to date (commit $COMMIT)"
+    else
+        dim "  [..] update check failed; continuing with commit $COMMIT"
+    fi
 fi
 
 # ---------------------------------------------------------------------------
