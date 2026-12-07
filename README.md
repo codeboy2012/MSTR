@@ -34,6 +34,10 @@ The **Sign Out** button in your Apple Account pane comes *back*: on a family Mac
 with Screen Time on, macOS hides it so a child can't slip out of the account.
 That is usually the clearest sign the patch worked.
 
+If that button is the **only** thing you want back, choose option 4,
+*Sign Out only* — Screen Time keeps working and just the Mac's family awareness
+goes. See [Only want the Sign Out button back?](#only-want-the-sign-out-button-back).
+
 ### You keep this
 
 - your Apple Account, iCloud, Mail, Photos, Messages, backups;
@@ -127,7 +131,8 @@ What should MSTR disable?
   1) Screen Time + Family Controls   (current)
   2) Family Controls only
   3) Screen Time only
-Choose 1-3 [1]:
+  4) Sign Out only (unblock Sign Out, keep Screen Time)
+Choose 1-4 [1]:
 ```
 
 Press Return to accept the default, or type a number. The choice is remembered,
@@ -135,8 +140,36 @@ so the guardian keeps re-applying the same scope after updates, and the next run
 preselects it. To answer without being asked:
 
 ```bash
-sudo bash /tmp/mstr/install.sh --scope=family     # or screentime, or all
+sudo bash /tmp/mstr/install.sh --scope=family     # or screentime, all, signout
 ```
+
+### Only want the Sign Out button back?
+
+Option 4 targets just the part of macOS that hides **Sign Out** on a family Mac:
+the Family Circle daemon. Screen Time itself keeps working, limits and all — the
+Mac simply stops believing it belongs to a family.
+
+Choosing it prints a warning first and refuses to continue unless you type
+`yes`:
+
+```
+  !!  Sign Out only -- read this first
+  !!
+  !!  This turns off Family Circle, the part of macOS that makes this
+  !!  Mac aware it belongs to a family. Nothing on this Mac will report
+  !!  to Screen Time or to iCloud family services any more: no usage,
+  !!  no reports, no approvals.
+  !!
+  !!  It is your Mac and your account, so it is your call -- but we are
+  !!  not responsible for what you or anyone else does with that account,
+  !!  a family group or a device afterwards. Continuing means you accept
+  !!  whatever may or may not happen as a result.
+
+Type yes to continue:
+```
+
+That is deliberate: this is the one option whose effects reach past the Screen
+Time settings on this Mac, and it should never be flipped by accident.
 
 Then the important part:
 
@@ -217,7 +250,7 @@ Eleven launchd jobs, all inside the sealed System volume:
 | `com.apple.familycontrols.useragent` | LaunchAgents | The per-user family agent, i.e. family Screen Time features in your session | Family Controls |
 | `com.apple.familynotificationd` | LaunchAgents | "Ask for more time" / approval notifications | Family Controls |
 | `com.apple.ManagedSettingsAgent` | LaunchAgents | Enforcement of managed settings: limits and restrictions | Family Controls |
-| `com.apple.familycircled` | LaunchAgents | Family Circle — the Mac knowing it's in a family, which also gates Sign Out | Family Controls |
+| `com.apple.familycircled` | LaunchAgents | Family Circle — the Mac knowing it's in a family, which also gates Sign Out | Family Controls, Sign Out |
 | `com.apple.remotemanagementd` | LaunchDaemons | The declaration store that carries restrictions on macOS 15+ | Both |
 | `com.apple.RemoteManagementAgent` | LaunchAgents | Per-user side of that store, feeding `ManagedSettingsSubscriber` | Both |
 

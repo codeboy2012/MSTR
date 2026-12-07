@@ -14,9 +14,11 @@
 # Requires: macOS 11+ (sealed System volume), SIP disabled and Authenticated
 # Root disabled -- --create-snapshot needs both off.
 #
-# Usage: disable-screentime.sh [--check] [--enable] [--debug] [--scope=all|screentime|family]
+# Usage: disable-screentime.sh [--check] [--enable] [--debug] [--scope=all|screentime|family|signout]
 #   --scope   what to act on. all = Screen Time + Family Controls (default),
-#             screentime = Screen Time jobs only, family = Family Controls only.
+#             screentime = Screen Time jobs only, family = Family Controls only,
+#             signout = only the family-membership daemon, to unblock the Apple
+#             Account Sign Out button without touching Screen Time.
 #   --enable  the reverse: delete Disabled so the jobs start again. Used by
 #             uninstall.sh; --check then means "already enabled".
 #   --check   report state only: exit 0 = patched, 1 = patch still needed.
@@ -59,6 +61,11 @@ FAMILY_DAEMONS="com.apple.familycontrols"
 MANAGED_AGENTS="com.apple.RemoteManagementAgent"
 MANAGED_DAEMONS="com.apple.remotemanagementd"
 
+# Sign Out scope: on a family Mac it is Family Circle that knows the Mac belongs
+# to a family, and that knowledge is what hides the Apple Account Sign Out
+# button. Disabling only this leaves Screen Time and its limits running.
+SIGNOUT_AGENTS="com.apple.familycircled"
+
 say() { echo "disable-screentime: $*"; }
 
 check=0
@@ -83,7 +90,7 @@ if [[ -z "$scope" && -r "$SCOPE_FILE" ]]; then
     scope=$(tr -d '[:space:]' < "$SCOPE_FILE")
 fi
 case "$scope" in
-    all|screentime|family) ;;
+    all|screentime|family|signout) ;;
     *) scope=all ;;
 esac
 
@@ -94,6 +101,8 @@ case "$scope" in
                 DAEMON_JOBS="$MANAGED_DAEMONS" ;;
     family)     AGENT_JOBS="$FAMILY_AGENTS $MANAGED_AGENTS"
                 DAEMON_JOBS="$FAMILY_DAEMONS $MANAGED_DAEMONS" ;;
+    signout)    AGENT_JOBS="$SIGNOUT_AGENTS"
+                DAEMON_JOBS="" ;;
 esac
 
 debug() { # magenta, stderr, always exits 0 so the caller's status is unaffected
