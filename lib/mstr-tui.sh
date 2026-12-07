@@ -198,12 +198,18 @@ while true; do
     IFS= read -rsn1 key || break
     case "${key:-}" in
         $'\e')
+            # bash 3.2 (macOS /bin/bash) rejects fractional read timeouts with
+            # "invalid timeout specification" and returns at once, so a 0.05
+            # wait here turned every arrow key into a quit. Whole seconds only:
+            # an arrow's remaining bytes are already buffered so this returns
+            # immediately, and only a bare ESC waits out the second.
             rest=""
-            IFS= read -rsn2 -t 0.05 rest || true
+            IFS= read -rsn2 -t 1 rest || true
             case "$rest" in
-                '[A') key=UP ;;
-                '[B') key=DOWN ;;
-                *)    key=QUIT ;;
+                '[A'|'OA') key=UP ;;
+                '[B'|'OB') key=DOWN ;;
+                '')        key=QUIT ;;   # bare ESC
+                *)         key=IGNORED ;; # some other sequence (left/right, F-keys, paste)
             esac
             ;;
         '') key=ENTER ;;
