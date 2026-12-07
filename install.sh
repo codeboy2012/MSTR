@@ -199,6 +199,27 @@ scope_label() {
     esac
 }
 
+# Family Circle keeps a cache of the family it last saw: this account's age
+# category and a member marked is-me. It is the only local record of whether
+# Apple treats this Apple Account as a child/teen a parent manages -- and Apple
+# is what refuses Sign Out for a minor, so no patch here can change it.
+# Prints "TYPE|AGE|FIRSTNAME" and returns 0 only for a CHILD/TEEN account that
+# is not the organizer, otherwise prints nothing and returns 1.
+family_minor() {
+    local p="${1:-$HOME/Library/Caches/FamilyCircle/CircleCache.plist}"
+    [[ -r "$p" ]] || return 1
+    plutil -p "$p" 2>/dev/null | awk '
+        /"age-category" =>/              { sub(/^.*=> /, ""); gsub(/"/, ""); cat = $0 }
+        /"is-me" => (1|true)/            { self = 1 }
+        self && /"member-is-organizer" => (1|true)/ { org = 1 }
+        self && /"member-age" =>/        { sub(/^.*=> /, ""); age = $0 }
+        self && /"member-first-name" =>/ { sub(/^.*=> "/, ""); sub(/"$/, ""); name = $0; exit }
+        END {
+            if (!self || org || (cat != "CHILD" && cat != "TEEN")) exit 1
+            printf "%s|%s|%s\n", cat, age, name
+        }'
+}
+
 if [[ "$debug" -eq 1 ]]; then
     PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
     set -x
@@ -345,6 +366,23 @@ if [[ "$check_only" -eq 1 ]]; then
     else
         daemon_ok=0
         dim   "  [..] daemon: not loaded"
+    fi
+
+    # Not a failure and not fixable here: a minor account stays unable to sign
+    # out because Apple decides that, so point at the organizer instead.
+    minor="$(family_minor 2>/dev/null || true)"
+    if [[ -n "$minor" ]]; then
+        minor_type="$(printf '%s' "${minor%%|*}" | tr '[:upper:]' '[:lower:]')"
+        minor_rest="${minor#*|}"
+        minor_age="${minor_rest%%|*}"
+        minor_who="${minor_rest#*|}"
+        echo
+        dim   "  [..] Apple Account: $minor_type account${minor_who:+, $minor_who}${minor_age:+, age $minor_age}, managed by a parent"
+        plain "       Sign Out stays grey here whatever MSTR disables: Apple decides"
+        plain "       that in the cloud for a child/teen account. Only the family"
+        plain "       organizer can change it -- Family Sharing -> this account ->"
+        plain "       Screen Time -> Turn Off Screen Time -- or remove this Mac from"
+        plain "       the account at appleid.apple.com."
     fi
 
     echo
