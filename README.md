@@ -87,7 +87,7 @@ unpatched System volume).
 sudo bash install.sh --check              # read-only report, no changes, no root
 sudo bash install.sh --scope=everything   # answer without being asked
 sudo bash install.sh --list               # every service MSTR can touch
-sudo bash install.sh --ui                 # open the status app (no root)
+sudo bash install.sh --ui                 # open the terminal app and apply
 sudo bash install.sh --version
 ```
 
@@ -148,7 +148,7 @@ sudo bash install.sh --scope=custom --jobs=com.apple.ScreenTimeAgent,com.apple.f
 Each service MSTR can switch off is one file in [`patches/`](patches/). The file
 holds its label, its kind (launch agent or daemon), its bundle id, the exact
 process path, which choices include it, and two descriptions: one sentence, and
-a paragraph. The installer, the uninstaller and the status app all read those
+a paragraph. The installer, the uninstaller and the terminal app all read those
 files, so there is no second list to drift.
 
 | # | Service | What it is |
@@ -179,33 +179,39 @@ apps), `managedcorespotlightd` (indexes managed content), the legacy
 
 ---
 
-## The status app
+## The terminal app
 
-MSTR ships a small read-only viewer so you can see what this Mac is actually
-doing without reading a log:
+`--ui` opens a full-screen, keyboard-driven view of every service:
 
 ```bash
-bash install.sh --ui
+bash install.sh --ui          # look, no root needed
+sudo bash install.sh --ui     # look and apply
 ```
 
-It renders one HTML file into `~/Library/Caches/MSTR/` and opens it. No server,
-no root, no changes. You can also double-click **MSTR Status.command** in Finder
-(or let someone double-click it for you).
+It shows the Mac (macOS and model, SIP, Authenticated Root, FileVault), how many
+services are in the plan and how many are already off, then one row per service
+with its state. Under the list sits the highlighted service: bundle id, process
+path, the choices it belongs to, and a plain description.
 
-The app shows:
+```
+ MSTR  ·  macOS 26.7.3 (x86_64)  ·  MacPro7,1
+ SIP off  ·  Authenticated Root off  ·  FileVault off
+ Plan: 11 of 14 services  ·  10 already off  ·  scope: all
 
-- a verdict — applied, partly applied or not applied — and how many of the plan
-  are switched off;
-- the Mac itself: macOS version, model, SIP, Authenticated Root, FileVault, and
-  whether this Apple Account is a child/teen account;
-- the current plan, service by service;
-- every service with a **Simple / Detailed** switch: one line, or the full
-  paragraph plus bundle id, process path and the scopes that include it;
-- the commands to check, list, pick and refresh.
+ [x] Screen Time dashboard       com.apple.ScreenTimeAgent        off
+ [x] Screen Time settings        com.apple.ScreenTimeSettings…    off
+ [ ] Ask to Buy dialog           com.apple.AskPermissionUI        off
 
-The page needs its data: the template alone shows a clearly labelled sample.
-`--ui` fills in this Mac's real snapshot from the same `--json` output that
-`--check` uses.
+   Screen Time settings  agent
+   bundle id  com.apple.ScreenTimeSettingsAgent
+   process    /System/Library/PrivateFrameworks/ScreenTimeSettingsFoundation…
+   used by    screentime all everything
+```
+
+Keys: `↑`/`↓` or `k`/`j` move, `space` toggles, `a` selects all, `n` clears all,
+`enter` applies, `q` quits. As root, Enter saves the pick and continues into the
+installer's normal warning and patch path; as a normal user it prints the one
+`sudo` command that would apply it. Quitting changes nothing.
 
 ---
 
@@ -292,18 +298,16 @@ protections afterwards, in Recovery: `csrutil enable` and
 - Apple Silicon or Intel
 - SIP filesystem protections off, Authenticated Root off, FileVault off
 - No MDM enrolment (a managed Mac can be re-managed remotely)
-- `python3` for `--ui` only (ships with the Command Line Tools)
 
 ## Repository layout
 
 ```
-install.sh                     installer: choices, patch records, daemon, status app
+install.sh                     installer: choices, patch records, daemon, --ui app
 uninstall.sh                   the same in reverse
 lib/disable-screentime.sh      the patch itself; reads patches/ and applies a scope
 lib/com.disable-screentime.plist  the boot daemon
 patches/NN-<label>.patch       one file per launchd job: ids, scopes, descriptions
-ui/index.html                  the status app (single file, no dependencies)
-MSTR Status.command            double-click launcher for the status app
+lib/mstr-tui.sh                the terminal app (`install.sh --ui`)
 ```
 
 ## Credits

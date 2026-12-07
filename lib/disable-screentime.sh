@@ -14,7 +14,7 @@
 # Requires: macOS 11+ (sealed System volume), SIP disabled and Authenticated
 # Root disabled -- --create-snapshot needs both off.
 #
-# Usage: disable-screentime.sh [--check] [--enable] [--debug] [--list] [--json]
+# Usage: disable-screentime.sh [--check] [--enable] [--debug] [--list] [--status]
 #                            [--scope=all|screentime|family|signout|everything|custom]
 #   --scope   what to act on. all = Screen Time + Family Controls (default),
 #             screentime = Screen Time jobs only, family = Family Controls only,
@@ -25,8 +25,8 @@
 #             custom = exactly the labels saved in the manual-selection file.
 #   --list    print every patch file (kind, label, scopes, title) and exit.
 #             Read-only; no root needed.
-#   --json    print this Mac's patch state as JSON (used by the status app).
-#             Read-only; no root needed.
+#   --status  print one tab-separated row per service with this Mac's state
+#             (used by the terminal app). Read-only; no root needed.
 #   --enable  the reverse: delete Disabled so the jobs start again. Used by
 #             uninstall.sh; --check then means "already enabled".
 #   --check   report state only: exit 0 = patched, 1 = patch still needed.
@@ -49,7 +49,7 @@ PB=/usr/libexec/PlistBuddy
 # Every launchd job this tool can touch is one file in patches/: its label, its
 # process path, its bundle id, the scopes that include it and what it does. No
 # job list lives in this script, so the installer, the uninstaller and the
-# status app cannot disagree about what a scope means.
+# terminal app cannot disagree about what a scope means.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PATCHES_DIR=""
 for d in ${MSTR_PATCHES:-} "$HERE/patches" "$HERE/../patches" /Library/Scripts/patches; do
@@ -66,7 +66,7 @@ check=0
 enable=0
 debug_enabled=0
 list=0
-json=0
+status=0
 scope=""
 for arg in "$@"; do
     case "$arg" in
@@ -74,10 +74,10 @@ for arg in "$@"; do
         --enable) enable=1 ;;
         --debug) debug_enabled=1 ;;
         --list) list=1 ;;
-        --json) json=1 ;;
+        --status) status=1 ;;
         --scope=*) scope=${arg#--scope=} ;;
         *)
-            say "error: unknown option '$arg' (use --check, --enable, --debug, --list, --json, --scope=...)" >&2
+            say "error: unknown option '$arg' (use --check, --enable, --debug, --list, --status, --scope=...)" >&2
             exit 1
             ;;
     esac
@@ -130,7 +130,7 @@ job_pairs() {
     done
 }
 
-# --list: the whole catalogue, read-only, no root. What the status app and the
+# --list: the whole catalogue, read-only, no root. What the terminal app and the
 # README's patch table are both built from.
 if [[ "$list" -eq 1 ]]; then
     [[ ${#PATCH_FILES[@]} -gt 0 ]] || no_patches
@@ -194,18 +194,11 @@ for job in $present; do
     debug "$job -> Disabled=$("$PB" -c "Print :Disabled" "/System/Library/$job.plist" 2>/dev/null || echo '<unset>')"
 done
 
-# --json: one snapshot of every patch and this Mac's state, for the status app.
-# Read-only and root-free; the app never learns anything `--check` could not.
-if [[ "$json" -eq 1 ]]; then
-    json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\t\r\n'; }
+# --status: one row per service, tab-separated, for the terminal app:
+#   kind  label  title  bundle  exec  scopes  simple  detail  present  disabled  inPlan
+# Read-only and root-free; it says nothing `--check` could not.
+if [[ "$status" -eq 1 ]]; then
     plan_names=" $(printf '%s\n' "$JOB_PAIRS" | awk '{print $2}' | tr '\n' ' ') "
-    plan_json=""
-    for name in $plan_names; do
-        plan_json="$plan_json${plan_json:+,}\"$(json_escape "$name")\""
-    done
-    printf '{"version":1,"generated":"%s","scope":"%s","plan":[%s],"patches":[' \
-        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(json_escape "$scope")" "$plan_json"
-    first=1
     for f in "${PATCH_FILES[@]}"; do
         load_patch "$f"
         plist="$AGENT_DIR/$LABEL.plist"
@@ -215,14 +208,10 @@ if [[ "$json" -eq 1 ]]; then
         [[ "$("$PB" -c "Print :Disabled" "$plist" 2>/dev/null)" == "true" ]] && dis=1
         inplan=0
         case " $plan_names " in *" $LABEL "*) inplan=1 ;; esac
-        [[ "$first" -eq 1 ]] || printf ','
-        first=0
-        printf '{"label":"%s","kind":"%s","title":"%s","bundle":"%s","exec":"%s","scopes":"%s","simple":"%s","detail":"%s","present":%s,"disabled":%s,"inPlan":%s}' \
-            "$(json_escape "$LABEL")" "$(json_escape "$KIND")" "$(json_escape "$TITLE")" \
-            "$(json_escape "$BUNDLE")" "$(json_escape "$EXEC")" "$(json_escape "$SCOPES")" \
-            "$(json_escape "$SIMPLE")" "$(json_escape "$DETAIL")" "$p" "$dis" "$inplan"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+            "$KIND" "$LABEL" "$TITLE" "$BUNDLE" "$EXEC" "$SCOPES" \
+            "$SIMPLE" "$DETAIL" "$p" "$dis" "$inplan"
     done
-    printf ']}\n'
     exit 0
 fi
 

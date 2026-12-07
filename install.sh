@@ -423,7 +423,7 @@ debug "fdesetup status -> $(fdesetup status 2>&1 | tr '\n' ';')"
 debug "boot volume: $(mount | awk '$3 == "/"')"
 
 # --list: the catalogue the patch files describe, one service per line. This is
-# also what README's table and the status app show.
+# also what README's table and the terminal app show.
 if [[ "$list" -eq 1 ]]; then
     printf '%-7s %-34s %-30s %s\n' KIND LABEL SCOPES "WHAT IT IS"
     bash "$SRC_DIR/lib/disable-screentime.sh" --list \
@@ -527,52 +527,30 @@ if [[ "$check_only" -eq 1 ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# --ui: render this Mac into the status app (one HTML file, no server), then
-# open it. Read-only, no root, nothing installed or changed.
+# --ui: the terminal app. Browse every service, pick a plan, then Enter applies
+# it as root (through the normal warning and patch path) or prints the command
+# as a normal user. Read-only until Enter.
 # ---------------------------------------------------------------------------
 if [[ "$ui" -eq 1 ]]; then
-    if ! command -v python3 >/dev/null 2>&1; then
-        red "python3 is needed for --ui (install the Command Line Tools)"
+    tui_out="$(mktemp)"
+    set +e
+    bash "$SRC_DIR/lib/mstr-tui.sh" --out="$tui_out" ${scope:+--scope="$scope"}
+    tui_rc=$?
+    set -e
+    if [[ "$tui_rc" -ne 0 ]]; then
+        rm -f "$tui_out"
+        exit 0
+    fi
+    MANUAL_JOBS=$(sed '/^$/d' "$tui_out")
+    rm -f "$tui_out"
+    scope=custom
+    if [[ -z "$MANUAL_JOBS" ]]; then
+        red "Nothing selected -- nothing was changed."
         exit 1
     fi
-    out_dir="$HOME/Library/Caches/MSTR"
-    mkdir -p "$out_dir"
-    snap="$out_dir/MSTR Status.html"
-    tmpj="$(mktemp)"
-    account="$(family_minor 2>/dev/null || true)"
-    bash "$SRC_DIR/lib/disable-screentime.sh" --json ${scope:+--scope="$scope"} >"$tmpj"
-    if ! python3 - "$tmpj" "$SRC_DIR/ui/index.html" "$snap" \
-        "$os_version ($(uname -m))" "$(sysctl -n hw.model 2>/dev/null || echo unknown)" \
-        "$sip_ok" "$arv_ok" "$fv_off" "$account" "$COMMIT" <<'PY'
-import json, sys
-raw, tpl, out, osv, model, sip, arv, fv, acct, commit = sys.argv[1:11]
-data = json.load(open(raw, encoding="utf-8"))
-data["host"] = {
-    "os": osv,
-    "model": model,
-    "sip": sip == "0",
-    "arv": arv == "0",
-    "filevault": fv == "0",
-    "account": acct.split("|") if acct else [],
-    "commit": commit,
-}
-html = open(tpl, encoding="utf-8").read()
-marker = "<!--MSTR_DATA-->"
-if marker not in html:
-    sys.exit("ui/index.html is missing its <!--MSTR_DATA--> marker")
-block = ('<script id="mstr-data" type="application/json">'
-         + json.dumps(data).replace("</", "<\\/") + "</script>")
-open(out, "w", encoding="utf-8").write(html.replace(marker, block))
-PY
-    then
-        rm -f "$tmpj"
-        red "  [fail] could not build the status page"
-        exit 1
+    if [[ "$(id -u)" -ne 0 ]]; then
+        exit 0
     fi
-    rm -f "$tmpj"
-    green "  [ok] status app: $snap"
-    if command -v open >/dev/null 2>&1; then open "$snap" >/dev/null 2>&1 || true; fi
-    exit 0
 fi
 
 # ---------------------------------------------------------------------------
