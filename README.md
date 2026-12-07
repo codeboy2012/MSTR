@@ -26,7 +26,7 @@ restart once.
 | **Family Controls** | Parental restrictions, approvals, "ask for more time" — no longer enforced |
 | **Family Screen Time reports** | A parent can no longer see or change this Mac's Screen Time from here |
 | **The Family pane in Settings** | Can't be used from this Mac |
-| **"Ask to Buy"** | Purchase requests and approvals stop working here |
+| **"Ask to Buy"** | Permission requests stop working: something that needs a parent's yes — even a free app on a child account — fails instead of asking (it is *not* approved silently) |
 | **App Store → Purchased → Family** | The family purchase list may be empty or go stale (your own purchases are fine) |
 | **Managed settings / MDM restrictions** | Not enforced (a personal Mac has none) |
 
@@ -192,9 +192,25 @@ and wait for a yes:
 - `com.apple.asktod` — Ask to Buy for purchases.
 
 14 jobs in total. Its side effect is that approval flows stop rather than
-prompting: something that would normally sit waiting for a parent's yes (an app
-purchase, a purchase request from another family member) can fail instead of
-asking. Nothing else about the App Store changes.
+prompting, and it is worth being precise about what that does and does not mean:
+
+- **Ask to Buy is not bypassed.** Apple's store servers decide whether a purchase
+  needs approval; these three services only raise the request and draw the
+  prompt. With them gone, an item that needs a yes **fails** — it is not approved
+  automatically, and nothing is charged to the organizer without their consent.
+- **Free apps follow the same rule.** If this account needs approval for free
+  downloads (child accounts do), those downloads fail too; if it doesn't, they
+  install normally. The App Store itself is untouched — no app-install service
+  is in any scope.
+- **In-app purchases are not a way around it either,** for the same reason: the
+  server still wants permission, this Mac just can't present the request. What
+  you can buy without approval is exactly what you could buy before; who pays
+  doesn't change.
+
+So the risk is the dull one: purchases that needed a yes stop working rather than
+being charged. If you want the App Store to keep working normally, have the
+family organizer turn Ask to Buy off for this account before choosing
+Everything (or anything that includes the approval services).
 
 **What it deliberately leaves alone**, because they aren't blockers and
 disabling them would break unrelated things:
