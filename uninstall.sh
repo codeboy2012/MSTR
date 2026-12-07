@@ -2,7 +2,7 @@
 #
 # MSTR uninstaller -- the installer in reverse.
 #
-#     sudo bash uninstall.sh [--scope=all|screentime|family|signout] [--no-pull]
+#     sudo bash uninstall.sh [--scope=all|screentime|family|signout|everything] [--no-pull]
 #
 # Asks what to bring back (Screen Time + Family Controls, Family Controls only,
 # or Screen Time only), re-enables those jobs on the sealed System volume by
@@ -45,14 +45,14 @@ for arg in "$@"; do
         --no-pull) pull=0 ;;
         *)
             red "Unknown option: $arg"
-            echo "usage: sudo bash $0 [--scope=all|screentime|family|signout] [--no-pull]"
+            echo "usage: sudo bash $0 [--scope=all|screentime|family|signout|everything] [--no-pull]"
             exit 1
             ;;
     esac
 done
 case "$scope" in
-    ""|all|screentime|family|signout) ;;
-    *) red "Invalid scope: $scope (use all, screentime, family or signout)"; exit 1 ;;
+    ""|all|screentime|family|signout|everything) ;;
+    *) red "Invalid scope: $scope (use all, screentime, family, signout or everything)"; exit 1 ;;
 esac
 
 scope_label() {
@@ -61,6 +61,7 @@ scope_label() {
         screentime) echo "Screen Time only" ;;
         family)     echo "Family Controls only" ;;
         signout)    echo "Sign Out only" ;;
+        everything) echo "Everything" ;;
     esac
 }
 
@@ -68,14 +69,14 @@ scope_label() {
 # a terminal attached, ask -- the current choice is preselected, so pressing
 # Enter leaves it alone.
 resolve_scope() {
-    local answer saved def m1 m2 m3 m4
+    local answer saved def m1 m2 m3 m4 m5
     if [[ -n "$scope" ]]; then return; fi
     saved=""
     if [[ -r "$SCOPE_FILE" ]]; then
         saved=$(tr -d '[:space:]' < "$SCOPE_FILE" 2>/dev/null || true)
     fi
     case "$saved" in
-        all|screentime|family|signout) scope=$saved ;;
+        all|screentime|family|signout|everything) scope=$saved ;;
         *) scope=all ;;
     esac
     if [[ "$1" -ne 1 || ! -t 0 ]]; then return; fi
@@ -84,13 +85,15 @@ resolve_scope() {
         family)     def=2 ;;
         screentime) def=3 ;;
         signout)    def=4 ;;
+        everything) def=5 ;;
     esac
-    m1=""; m2=""; m3=""; m4=""
+    m1=""; m2=""; m3=""; m4=""; m5=""
     case "$def" in
         1) m1="   (current)" ;;
         2) m2="   (current)" ;;
         3) m3="   (current)" ;;
         4) m4="   (current)" ;;
+        5) m5="   (current)" ;;
     esac
     echo
     echo "What should MSTR re-enable?"
@@ -98,13 +101,15 @@ resolve_scope() {
     echo "  2) Family Controls only$m2"
     echo "  3) Screen Time only$m3"
     echo "  4) Sign Out only$m4"
-    printf 'Choose 1-4 [%s]: ' "$def"
+    echo "  5) Everything$m5"
+    printf 'Choose 1-5 [%s]: ' "$def"
     read -r answer || answer=""
     case "${answer:-$def}" in
         1) scope=all ;;
         2) scope=family ;;
         3) scope=screentime ;;
         4) scope=signout ;;
+        5) scope=everything ;;
         *) red "Unrecognised choice, keeping $(scope_label)." ;;
     esac
     echo

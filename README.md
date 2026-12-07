@@ -132,7 +132,8 @@ What should MSTR disable?
   2) Family Controls only
   3) Screen Time only
   4) Sign Out only (unblock Sign Out, keep Screen Time)
-Choose 1-4 [1]:
+  5) Everything (all of the above + approvals)
+Choose 1-5 [1]:
 ```
 
 Press Return to accept the default, or type a number. The choice is remembered,
@@ -140,7 +141,7 @@ so the guardian keeps re-applying the same scope after updates, and the next run
 preselects it. To answer without being asked:
 
 ```bash
-sudo bash /tmp/mstr/install.sh --scope=family     # or screentime, all, signout
+sudo bash /tmp/mstr/install.sh --scope=family   # or screentime, all, signout, everything
 ```
 
 ### Only want the Sign Out button back?
@@ -170,6 +171,24 @@ Type yes to continue:
 
 That is deliberate: this is the one option whose effects reach past the Screen
 Time settings on this Mac, and it should never be flipped by accident.
+
+### Everything
+
+Option 5 is the widest: everything in options 1–4 **plus** the purchase-approval
+and device-management services that broker restrictions —
+
+- `com.apple.askpermissiond`, `com.apple.AskPermissionUI`, `com.apple.asktod`
+  (Ask to Buy, purchase requests and their confirmation UI);
+- `com.apple.ManagedClient`, `.enroll`, `.mechanism`, `.startup` and
+  `com.apple.ManagedClientAgent.agent` / `.enrollagent` (the legacy management
+  stack);
+- `com.apple.devicemanagementclient.managedeventsd`;
+- `com.apple.managedappdistributionagent` / `d`, `com.apple.managedcorespotlightd`.
+
+24 jobs in total. It shows the same "read this first" warning as option 4 (with
+the full list of what stops reporting) and also requires typing `yes`. Use it
+when you want every local mechanism that can restrict, approve or report gone,
+not just the Screen Time ones.
 
 Then the important part:
 
@@ -238,7 +257,8 @@ which copy you're running.
 
 ## For the curious: what gets disabled
 
-Eleven launchd jobs, all inside the sealed System volume:
+Eleven launchd jobs in the standard options — twenty-four with *Everything* — all
+inside the sealed System volume:
 
 | Job | Folder | What disabling it stops | Scope |
 |-----|--------|-------------------------|-------|

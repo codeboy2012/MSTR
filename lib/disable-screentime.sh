@@ -14,11 +14,13 @@
 # Requires: macOS 11+ (sealed System volume), SIP disabled and Authenticated
 # Root disabled -- --create-snapshot needs both off.
 #
-# Usage: disable-screentime.sh [--check] [--enable] [--debug] [--scope=all|screentime|family|signout]
+# Usage: disable-screentime.sh [--check] [--enable] [--debug] [--scope=all|screentime|family|signout|everything]
 #   --scope   what to act on. all = Screen Time + Family Controls (default),
 #             screentime = Screen Time jobs only, family = Family Controls only,
 #             signout = only the family-membership daemon, to unblock the Apple
-#             Account Sign Out button without touching Screen Time.
+#             Account Sign Out button without touching Screen Time,
+#             everything = all of the above plus purchase approvals and the
+#             device-management services that carry restrictions.
 #   --enable  the reverse: delete Disabled so the jobs start again. Used by
 #             uninstall.sh; --check then means "already enabled".
 #   --check   report state only: exit 0 = patched, 1 = patch still needed.
@@ -66,6 +68,22 @@ MANAGED_DAEMONS="com.apple.remotemanagementd"
 # button. Disabling only this leaves Screen Time and its limits running.
 SIGNOUT_AGENTS="com.apple.familycircled"
 
+# Everything: the approval (Ask to Buy) and device-management services that carry
+# or broker restrictions, on top of all of the above.
+EXTRA_AGENTS="com.apple.askpermissiond
+com.apple.AskPermissionUI
+com.apple.asktod
+com.apple.ManagedClientAgent.agent
+com.apple.ManagedClientAgent.enrollagent
+com.apple.managedappdistributionagent
+com.apple.managedcorespotlightd"
+EXTRA_DAEMONS="com.apple.ManagedClient
+com.apple.ManagedClient.enroll
+com.apple.ManagedClient.mechanism
+com.apple.ManagedClient.startup
+com.apple.devicemanagementclient.managedeventsd
+com.apple.managedappdistributiond"
+
 say() { echo "disable-screentime: $*"; }
 
 check=0
@@ -90,7 +108,7 @@ if [[ -z "$scope" && -r "$SCOPE_FILE" ]]; then
     scope=$(tr -d '[:space:]' < "$SCOPE_FILE")
 fi
 case "$scope" in
-    all|screentime|family|signout) ;;
+    all|screentime|family|signout|everything) ;;
     *) scope=all ;;
 esac
 
@@ -103,6 +121,8 @@ case "$scope" in
                 DAEMON_JOBS="$FAMILY_DAEMONS $MANAGED_DAEMONS" ;;
     signout)    AGENT_JOBS="$SIGNOUT_AGENTS"
                 DAEMON_JOBS="" ;;
+    everything) AGENT_JOBS="$SCREEN_AGENTS $FAMILY_AGENTS $MANAGED_AGENTS $EXTRA_AGENTS"
+                DAEMON_JOBS="$FAMILY_DAEMONS $MANAGED_DAEMONS $EXTRA_DAEMONS" ;;
 esac
 
 debug() { # magenta, stderr, always exits 0 so the caller's status is unaffected

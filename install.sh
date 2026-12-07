@@ -25,7 +25,7 @@
 #
 # Flags (all optional, none change what a plain run installs):
 #   --no-pull  skip the update check; use the clone exactly as it is.
-#   --scope=all|screentime|family|signout   skip the question and pick directly.
+#   --scope=all|screentime|family|signout|everything   pick directly.
 #   --check    read-only readiness report, no changes. Exit 0 = already
 #              applied, 1 = can be applied, 2 = blocked by a prerequisite.
 #              Works without root.
@@ -76,14 +76,14 @@ for arg in "$@"; do
         --scope=*) scope=${arg#--scope=} ;;
         *)
             red "Unknown option: $arg"
-            echo "usage: sudo bash $0 [--debug] [--check] [--version] [--no-pull] [--scope=all|screentime|family|signout]"
+            echo "usage: sudo bash $0 [--debug] [--check] [--version] [--no-pull] [--scope=all|screentime|family|signout|everything]"
             exit 1
             ;;
     esac
 done
 case "$scope" in
-    ""|all|screentime|family|signout) ;;
-    *) red "Invalid scope: $scope (use all, screentime, family or signout)"; exit 1 ;;
+    ""|all|screentime|family|signout|everything) ;;
+    *) red "Invalid scope: $scope (use all, screentime, family, signout or everything)"; exit 1 ;;
 esac
 
 debug() { # magenta, stderr, always exits 0 so set -e never sees it
@@ -95,14 +95,14 @@ debug() { # magenta, stderr, always exits 0 so set -e never sees it
 # a terminal attached and $1 = 1, ask -- the current choice is preselected, so
 # pressing Enter leaves it alone.
 resolve_scope() {
-    local answer saved def m1 m2 m3 m4
+    local answer saved def m1 m2 m3 m4 m5
     if [[ -n "$scope" ]]; then return; fi
     saved=""
     if [[ -r "$SCOPE_FILE" ]]; then
         saved=$(tr -d '[:space:]' < "$SCOPE_FILE" 2>/dev/null || true)
     fi
     case "$saved" in
-        all|screentime|family|signout) scope=$saved ;;
+        all|screentime|family|signout|everything) scope=$saved ;;
         *) scope=all ;;
     esac
     if [[ "$1" -ne 1 || ! -t 0 ]]; then return; fi
@@ -111,13 +111,15 @@ resolve_scope() {
         family)     def=2 ;;
         screentime) def=3 ;;
         signout)    def=4 ;;
+        everything) def=5 ;;
     esac
-    m1=""; m2=""; m3=""; m4=""
+    m1=""; m2=""; m3=""; m4=""; m5=""
     case "$def" in
         1) m1="   (current)" ;;
         2) m2="   (current)" ;;
         3) m3="   (current)" ;;
         4) m4="   (current)" ;;
+        5) m5="   (current)" ;;
     esac
     echo
     echo "What should MSTR disable?"
@@ -125,13 +127,15 @@ resolve_scope() {
     echo "  2) Family Controls only$m2"
     echo "  3) Screen Time only$m3"
     echo "  4) Sign Out only (unblock Sign Out, keep Screen Time)$m4"
-    printf 'Choose 1-4 [%s]: ' "$def"
+    echo "  5) Everything (all of the above + approvals)$m5"
+    printf 'Choose 1-5 [%s]: ' "$def"
     read -r answer || answer=""
     case "${answer:-$def}" in
         1) scope=all ;;
         2) scope=family ;;
         3) scope=screentime ;;
         4) scope=signout ;;
+        5) scope=everything ;;
         *) red "Unrecognised choice, keeping $(scope_label)." ;;
     esac
     echo
@@ -141,14 +145,22 @@ resolve_scope() {
 # and make the user type yes; nothing here should happen by accident.
 confirm_signout() {
     local answer
-    [[ "$scope" == "signout" ]] || return 0
+    [[ "$scope" == "signout" || "$scope" == "everything" ]] || return 0
     echo
-    echo "  !!  Sign Out only -- read this first"
-    echo "  !!"
-    echo "  !!  This turns off Family Circle, the part of macOS that makes this"
-    echo "  !!  Mac aware it belongs to a family. Nothing on this Mac will report"
-    echo "  !!  to Screen Time or to iCloud family services any more: no usage," 
-    echo "  !!  no reports, no approvals."
+    if [[ "$scope" == "everything" ]]; then
+        echo "  !!  Everything -- read this first"
+        echo "  !!"
+        echo "  !!  This turns off Screen Time, Family Controls, Family Circle"
+        echo "  !!  (which gates Sign Out), purchase approvals and the device-"
+        echo "  !!  management services that carry restrictions."
+    else
+        echo "  !!  Sign Out only -- read this first"
+        echo "  !!"
+        echo "  !!  This turns off Family Circle, the part of macOS that makes this"
+        echo "  !!  Mac aware it belongs to a family."
+    fi
+    echo "  !!  Nothing on this Mac will report to Screen Time or to iCloud"
+    echo "  !!  family services any more: no usage, no reports, no approvals."
     echo "  !!"
     echo "  !!  It is your Mac and your account, so it is your call -- but we are"
     echo "  !!  not responsible for what you or anyone else does with that account,"
@@ -173,6 +185,7 @@ scope_label() {
         screentime) echo "Screen Time only" ;;
         family)     echo "Family Controls only" ;;
         signout)    echo "Sign Out only (Screen Time kept)" ;;
+        everything) echo "Everything" ;;
     esac
 }
 
