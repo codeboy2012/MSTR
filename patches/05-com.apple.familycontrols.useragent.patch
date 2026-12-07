@@ -1,0 +1,9 @@
+# ParentalControls.app -- the user-facing half of Family Controls.
+LABEL=com.apple.familycontrols.useragent
+KIND=agent
+TITLE="Parental Controls UI"
+BUNDLE=com.apple.familycontrols.useragent
+EXEC=/System/Library/PrivateFrameworks/FamilyControls.framework/Resources/ParentalControls.app/Contents/MacOS/ParentalControls
+SCOPES="family all everything"
+SIMPLE="Shows the parental-control prompts and the Family Controls pane."
+DETAIL="This is the user-facing half of Family Controls, ParentalControls.app: the dialogs that ask for approval and the UI that explains an app is blocked. It is separate from the familycontrols daemon, so both have to go for the prompts to stop appearing."

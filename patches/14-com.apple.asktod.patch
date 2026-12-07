@@ -1,0 +1,9 @@
+# Ask to Buy helper.
+LABEL=com.apple.asktod
+KIND=agent
+TITLE="Ask to Buy service"
+BUNDLE=com.apple.asktod
+EXEC=/usr/libexec/asktod
+SCOPES="everything"
+SIMPLE="The helper that carries the request between the store and the family."
+DETAIL="asktod is the small helper the store talks to when a purchase needs approval. With askpermissiond and the dialog already gone, this closes the last way a request could be raised."

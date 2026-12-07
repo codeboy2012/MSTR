@@ -1,0 +1,10 @@
+# Screen Time dashboard agent. Every patches/*.patch file is the single record
+# of one launchd job: what it is, what it does, and which MSTR scopes include it.
+LABEL=com.apple.ScreenTimeAgent
+KIND=agent
+TITLE="Screen Time dashboard"
+BUNDLE=com.apple.ScreenTimeAgent
+EXEC=/System/Library/PrivateFrameworks/ScreenTimeCore.framework/Versions/A/ScreenTimeAgent
+SCOPES="screentime all everything"
+SIMPLE="Draws the Screen Time dashboard and keeps its totals."
+DETAIL="ScreenTimeAgent owns the Screen Time app state: the dashboard totals, the per-app and per-website summaries, and the schedules it shows you. With it disabled nothing on this Mac can present Screen Time data, so the pane has nothing to draw even before the settings themselves are removed."

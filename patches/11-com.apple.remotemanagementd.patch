@@ -1,0 +1,9 @@
+# Remote Management, system half.
+LABEL=com.apple.remotemanagementd
+KIND=daemon
+TITLE="Remote Management daemon"
+BUNDLE=com.apple.remotemanagementd
+EXEC=/System/Library/PrivateFrameworks/RemoteManagement.framework/remotemanagementd
+SCOPES="screentime family all everything"
+SIMPLE="System-wide delivery of the same management declarations."
+DETAIL="remotemanagementd is the system half of that channel: it syncs declarations at boot and on a schedule and hands them to the user agent. Both parts have to be off for the channel to be closed."

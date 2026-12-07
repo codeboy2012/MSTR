@@ -1,0 +1,9 @@
+# Ask to Buy approval dialog.
+LABEL=com.apple.AskPermissionUI
+KIND=agent
+TITLE="Ask to Buy dialog"
+BUNDLE=com.apple.AskPermissionUI
+EXEC=/System/Library/PrivateFrameworks/AskPermission.framework/Versions/A/Resources/AskPermissionUI.app/Contents/MacOS/AskPermissionUI
+SCOPES="everything"
+SIMPLE="The dialog that asks a parent to approve a purchase."
+DETAIL="AskPermissionUI presents the approval sheet on the parent's device. Off, the sheet never appears, so a request that needs a yes cannot collect one and the purchase stops."

@@ -1,0 +1,9 @@
+# Ask to Buy request queue.
+LABEL=com.apple.askpermissiond
+KIND=agent
+TITLE="Ask to Buy queue"
+BUNDLE=com.apple.askpermissiond
+EXEC=/System/Library/PrivateFrameworks/AskPermission.framework/Versions/A/Resources/askpermissiond
+SCOPES="everything"
+SIMPLE="Queues purchase requests that need a parent's approval."
+DETAIL="askpermissiond receives an Ask to Buy request from the App Store or iTunes, parks it until a parent answers, and reports the answer back. Disabling it does not auto-approve anything: the request simply fails, because the queue is gone."

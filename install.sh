@@ -3,6 +3,7 @@
 # MSTR installer -- one command, idempotent.
 #
 #     sudo bash install.sh [--debug] [--check] [--version] [--no-pull]
+#                          [--scope=...] [--manual] [--jobs=...] [--list] [--ui]
 #
 # Does everything it can in one run: checks the two macOS prerequisites,
 # installs or refreshes the patch script and the boot daemon, applies the patch
@@ -13,10 +14,11 @@
 # detects what is still on, prints the exact steps, and exits. It never reboots
 # your Mac -- it tells you when a reboot is needed instead.
 #
-# On an interactive first run it asks what to disable -- Screen Time + Family
-# Controls (default), Family Controls only, or Screen Time only -- and saves the
-# answer so the boot daemon re-applies the same choice after updates. Later runs
-# reuse the saved choice instead of asking again.
+# On an interactive run it asks what to disable -- Screen Time + Family
+# Controls (default), Family Controls only, Screen Time only, Sign Out only,
+# Everything, or Manual (one service at a time) -- and saves the answer, plus a
+# manual selection, so the boot daemon re-applies the same choice after updates.
+# Later runs reuse the saved choice instead of asking again.
 #
 # Before doing anything it pulls the newest commit and restarts itself on that
 # code, so a clone that is behind never installs an older version than the one on
@@ -25,7 +27,14 @@
 #
 # Flags (all optional, none change what a plain run installs):
 #   --no-pull  skip the update check; use the clone exactly as it is.
-#   --scope=all|screentime|family|signout|everything   pick directly.
+#   --scope=all|screentime|family|signout|everything|custom   pick directly.
+#   --manual   choose individual services interactively (same as option 6).
+#   --jobs=label,label   the manual selection, for scripts; implies
+#              --scope=custom.
+#   --list     print every service MSTR can touch (kind, label, scopes, name)
+#              and exit. Read-only, no root needed.
+#   --ui       build this Mac's status page into ~/Library/Caches/MSTR and open
+#              it. Read-only, no root needed, changes nothing.
 #   --check    read-only readiness report, no changes. Exit 0 = already
 #              applied, 1 = can be applied, 2 = blocked by a prerequisite.
 #              Works without root.
@@ -43,7 +52,7 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-VERSION="1.3.0"
+VERSION="1.4.0"
 # safe.directory only for this one path: as root, git otherwise refuses a
 # user-owned repo with "dubious ownership" and the stamp would read "unknown".
 COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -52,6 +61,8 @@ SCRIPT_DEST="/Library/Scripts/disable-screentime.sh"
 DAEMON_DEST="/Library/LaunchDaemons/com.disable-screentime.plist"
 DAEMON_LABEL="com.disable-screentime"
 SCOPE_FILE="/Library/Preferences/com.disable-screentime.scope"
+JOBS_FILE="/Library/Preferences/com.disable-screentime.jobs"
+PATCHES_DEST="/Library/Scripts/patches"
 
 red()   { printf '\033[31m%s\033[0m\n' "$1"; }
 green() { printf '\033[32m%s\033[0m\n' "$1"; }
@@ -66,25 +77,38 @@ debug=0
 check_only=0
 show_version=0
 pull=1
+ui=0
+list=0
 scope=""
+manual_jobs=""
 for arg in "$@"; do
     case "$arg" in
         --debug)   debug=1 ;;
         --check)   check_only=1 ;;
         --version) show_version=1 ;;
         --no-pull) pull=0 ;;
+        --ui)      ui=1 ;;
+        --list)    list=1 ;;
+        --manual)  scope=custom ;;
         --scope=*) scope=${arg#--scope=} ;;
+        --jobs=*)  manual_jobs=${arg#--jobs=} ;;
         *)
             red "Unknown option: $arg"
-            echo "usage: sudo bash $0 [--debug] [--check] [--version] [--no-pull] [--scope=all|screentime|family|signout|everything]"
+            echo "usage: sudo bash $0 [--debug] [--check] [--version] [--no-pull] [--ui] [--list] [--manual]"
+            echo "       [--scope=all|screentime|family|signout|everything|custom] [--jobs=label,label]"
             exit 1
             ;;
     esac
 done
 case "$scope" in
-    ""|all|screentime|family|signout|everything) ;;
-    *) red "Invalid scope: $scope (use all, screentime, family, signout or everything)"; exit 1 ;;
+    ""|all|screentime|family|signout|everything|custom) ;;
+    *) red "Invalid scope: $scope (use all, screentime, family, signout, everything or custom)"; exit 1 ;;
 esac
+MANUAL_JOBS=""
+if [[ -n "$manual_jobs" ]]; then
+    MANUAL_JOBS=$(printf '%s' "$manual_jobs" | tr ',' '\n' | sed '/^$/d')
+    scope=custom
+fi
 
 debug() { # magenta, stderr, always exits 0 so set -e never sees it
     [[ "$debug" -eq 1 ]] && printf '\033[35m[debug]\033[0m %s\n' "$*" >&2
@@ -95,7 +119,7 @@ debug() { # magenta, stderr, always exits 0 so set -e never sees it
 # a terminal attached and $1 = 1, ask -- the current choice is preselected, so
 # pressing Enter leaves it alone.
 resolve_scope() {
-    local answer saved def m1 m2 m3 m4 m5
+    local answer saved def m1 m2 m3 m4 m5 m6
     if [[ -n "$scope" ]]; then return; fi
     saved=""
     if [[ -r "$SCOPE_FILE" ]]; then
@@ -103,6 +127,7 @@ resolve_scope() {
     fi
     case "$saved" in
         all|screentime|family|signout|everything) scope=$saved ;;
+        custom) scope=custom ;;
         *) scope=all ;;
     esac
     if [[ "$1" -ne 1 || ! -t 0 ]]; then return; fi
@@ -112,14 +137,16 @@ resolve_scope() {
         screentime) def=3 ;;
         signout)    def=4 ;;
         everything) def=5 ;;
+        custom)     def=6 ;;
     esac
-    m1=""; m2=""; m3=""; m4=""; m5=""
+    m1=""; m2=""; m3=""; m4=""; m5=""; m6=""
     case "$def" in
         1) m1="   (current)" ;;
         2) m2="   (current)" ;;
         3) m3="   (current)" ;;
         4) m4="   (current)" ;;
         5) m5="   (current)" ;;
+        6) m6="   (current)" ;;
     esac
     echo
     echo "What should MSTR disable?"
@@ -128,7 +155,8 @@ resolve_scope() {
     echo "  3) Screen Time only$m3"
     echo "  4) Sign Out only (unblock Sign Out, keep Screen Time)$m4"
     echo "  5) Everything (all of the above + approvals)$m5"
-    printf 'Choose 1-5 [%s]: ' "$def"
+    echo "  6) Manual -- pick each service yourself$m6"
+    printf 'Choose 1-6 [%s]: ' "$def"
     read -r answer || answer=""
     case "${answer:-$def}" in
         1) scope=all ;;
@@ -136,8 +164,69 @@ resolve_scope() {
         3) scope=screentime ;;
         4) scope=signout ;;
         5) scope=everything ;;
+        6) scope=custom ;;
         *) red "Unrecognised choice, keeping $(scope_label)." ;;
     esac
+    echo
+}
+
+# The catalogue, as the patch files have it: kind, label, scopes, title.
+patch_rows() { bash "$SRC_DIR/lib/disable-screentime.sh" --list; }
+
+# "1,3,7-9" (or all/none) -> one number per line. Junk entries are ignored.
+expand_choice() {
+    local part a b i
+    for part in $(printf '%s' "$1" | tr ',' ' '); do
+        case "$part" in
+            all)  seq 1 "$2" ;;
+            none|"") ;;
+            *-*)  a=${part%-*}; b=${part#*-}
+                  if [[ "$a" =~ ^[0-9]+$ && "$b" =~ ^[0-9]+$ ]]; then
+                      for ((i = a; i <= b; i++)); do echo "$i"; done
+                  fi ;;
+            *)    if [[ "$part" =~ ^[0-9]+$ ]]; then echo "$part"; fi ;;
+        esac
+    done
+}
+
+# Manual mode: the whole catalogue with its bundle ids, so the choice is made
+# per service rather than per bundle of services. Nothing outside the pick is
+# touched, and the pick is remembered like any other scope.
+manual_choose() {
+    local rows n answer cur num label chosen
+    rows="$(patch_rows)" || { red "  [fail] could not read the patch list"; exit 1; }
+    n=$(printf '%s\n' "$rows" | wc -l | tr -d ' ')
+    cur=""
+    if [[ -r "$JOBS_FILE" ]]; then
+        cur=$(sed '/^$/d' "$JOBS_FILE" | tr '\n' ',' | sed 's/,$//')
+    fi
+    echo
+    echo "Manual -- choose what to switch off. Everything else is left running."
+    echo
+    printf '%s\n' "$rows" | awk -F'\t' '{printf "  %2d) %-30s %-38s %s\n", NR, $4, $2, $1}'
+    echo
+    echo "  1,3,7-9   |   all   |   none"
+    printf 'Numbers [%s]: ' "${cur:-none}"
+    read -r answer || answer=""
+    answer=${answer:-${cur:-none}}
+    chosen=""
+    for num in $(expand_choice "$answer" "$n" | sort -n -u); do
+        label=$(printf '%s\n' "$rows" | sed -n "${num}p" | cut -f2)
+        [[ -n "$label" ]] && chosen="$chosen$label\n"
+    done
+    MANUAL_JOBS=$(printf '%b' "$chosen" | sed '/^$/d')
+    if [[ -z "$MANUAL_JOBS" ]]; then
+        red "  [fail] no services chosen -- nothing to do."
+        exit 1
+    fi
+    scope=custom
+    echo
+    green "  [ok] $(printf '%s\n' "$MANUAL_JOBS" | wc -l | tr -d ' ') services selected"
+    if printf '%s\n' "$MANUAL_JOBS" | grep -qx 'com.apple.familycircled' \
+       && family_minor >/dev/null 2>&1; then
+        dim "  [..] Family Circle is in the pick: on this account Sign Out still"
+        dim "       stays grey, because Apple refuses it for a minor either way."
+    fi
     echo
 }
 
@@ -196,6 +285,12 @@ scope_label() {
         family)     echo "Family Controls only" ;;
         signout)    echo "Sign Out only (Screen Time kept)" ;;
         everything) echo "Everything" ;;
+        custom)
+            if [[ -r "$JOBS_FILE" ]]; then
+                echo "Manual ($(sed '/^$/d' "$JOBS_FILE" | wc -l | tr -d ' ') services)"
+            else
+                echo "Manual"
+            fi ;;
     esac
 }
 
@@ -327,6 +422,15 @@ fdesetup status 2>/dev/null | grep -q 'FileVault is Off' || fv_off=0
 debug "fdesetup status -> $(fdesetup status 2>&1 | tr '\n' ';')"
 debug "boot volume: $(mount | awk '$3 == "/"')"
 
+# --list: the catalogue the patch files describe, one service per line. This is
+# also what README's table and the status app show.
+if [[ "$list" -eq 1 ]]; then
+    printf '%-7s %-34s %-30s %s\n' KIND LABEL SCOPES "WHAT IT IS"
+    bash "$SRC_DIR/lib/disable-screentime.sh" --list \
+        | awk -F'\t' '{printf "%-7s %-34s %-30s %s\n", $1, $2, $3, $4}'
+    exit 0
+fi
+
 # ---------------------------------------------------------------------------
 # --check: read-only readiness report, no changes, no root needed
 # ---------------------------------------------------------------------------
@@ -336,6 +440,14 @@ if [[ "$check_only" -eq 1 ]]; then
     printf 'MSTR installer %s (commit %s)\n' "$VERSION" "$COMMIT"
     echo "  macOS $os_version ($(uname -m))"
     echo "  scope: $(scope_label)"
+    if [[ "$scope" == custom && ! -r "$JOBS_FILE" ]]; then
+        echo
+        red "  [!!] no manual selection is saved on this Mac"
+        echo
+        red "Not applicable yet: pick services with: sudo bash $0 --manual"
+        echo "(exit 2)"
+        exit 2
+    fi
 
     if [[ "$os_major" -ge 11 ]]; then
         green "  [ok] macOS version supported"
@@ -415,6 +527,55 @@ if [[ "$check_only" -eq 1 ]]; then
 fi
 
 # ---------------------------------------------------------------------------
+# --ui: render this Mac into the status app (one HTML file, no server), then
+# open it. Read-only, no root, nothing installed or changed.
+# ---------------------------------------------------------------------------
+if [[ "$ui" -eq 1 ]]; then
+    if ! command -v python3 >/dev/null 2>&1; then
+        red "python3 is needed for --ui (install the Command Line Tools)"
+        exit 1
+    fi
+    out_dir="$HOME/Library/Caches/MSTR"
+    mkdir -p "$out_dir"
+    snap="$out_dir/MSTR Status.html"
+    tmpj="$(mktemp)"
+    account="$(family_minor 2>/dev/null || true)"
+    bash "$SRC_DIR/lib/disable-screentime.sh" --json ${scope:+--scope="$scope"} >"$tmpj"
+    if ! python3 - "$tmpj" "$SRC_DIR/ui/index.html" "$snap" \
+        "$os_version ($(uname -m))" "$(sysctl -n hw.model 2>/dev/null || echo unknown)" \
+        "$sip_ok" "$arv_ok" "$fv_off" "$account" "$COMMIT" <<'PY'
+import json, sys
+raw, tpl, out, osv, model, sip, arv, fv, acct, commit = sys.argv[1:11]
+data = json.load(open(raw, encoding="utf-8"))
+data["host"] = {
+    "os": osv,
+    "model": model,
+    "sip": sip == "0",
+    "arv": arv == "0",
+    "filevault": fv == "0",
+    "account": acct.split("|") if acct else [],
+    "commit": commit,
+}
+html = open(tpl, encoding="utf-8").read()
+marker = "<!--MSTR_DATA-->"
+if marker not in html:
+    sys.exit("ui/index.html is missing its <!--MSTR_DATA--> marker")
+block = ('<script id="mstr-data" type="application/json">'
+         + json.dumps(data).replace("</", "<\\/") + "</script>")
+open(out, "w", encoding="utf-8").write(html.replace(marker, block))
+PY
+    then
+        rm -f "$tmpj"
+        red "  [fail] could not build the status page"
+        exit 1
+    fi
+    rm -f "$tmpj"
+    green "  [ok] status app: $snap"
+    if command -v open >/dev/null 2>&1; then open "$snap" >/dev/null 2>&1 || true; fi
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------
 # 1. Root
 # ---------------------------------------------------------------------------
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -472,6 +633,27 @@ dim  "  [..] macOS $os_version ($(uname -m))"
 # Ask before anything is installed or patched.
 resolve_scope 1
 
+# Manual: the picker, --jobs=..., or the selection already saved on this Mac.
+if [[ "$scope" == custom ]]; then
+    if [[ -z "$MANUAL_JOBS" && "$check_only" -eq 0 && -t 0 ]]; then
+        manual_choose
+    fi
+    if [[ -z "$MANUAL_JOBS" && -r "$JOBS_FILE" ]]; then
+        MANUAL_JOBS=$(sed '/^$/d' "$JOBS_FILE")
+    fi
+    if [[ -z "$MANUAL_JOBS" ]]; then
+        red "  [fail] manual mode needs a terminal, or --jobs=label,label (see --list)"
+        exit 1
+    fi
+    while read -r label; do
+        [[ -n "$label" ]] || continue
+        if ! patch_rows | cut -f2 | grep -qx "$label"; then
+            red "  [fail] unknown service: $label (see --list)"
+            exit 1
+        fi
+    done <<<"$MANUAL_JOBS"
+fi
+
 # Sign Out is Apple's call for a child/teen account: turning off Family Circle
 # cannot move that button, so option 4 would only switch off family features
 # that still work. Refuse it before the warning, so nothing is offered or done.
@@ -509,7 +691,35 @@ install_file() {   # src dest mode
 install_file "$SRC_DIR/lib/disable-screentime.sh"        "$SCRIPT_DEST" 755
 install_file "$SRC_DIR/lib/com.disable-screentime.plist" "$DAEMON_DEST" 644
 
+# The patch records next to the script: the daemon reads them on every boot to
+# know what its saved scope means, so they are installed, not copied ad hoc.
+install -d -m 755 "$PATCHES_DEST"
+patch_changed=0
+for f in "$SRC_DIR/patches"/*.patch; do
+    dest="$PATCHES_DEST/$(basename "$f")"
+    if ! cmp -s "$f" "$dest"; then
+        install -m 644 -o root -g wheel "$f" "$dest"
+        patch_changed=$((patch_changed + 1))
+    fi
+done
+for f in "$PATCHES_DEST"/*.patch; do
+    [[ -f "$f" ]] || continue
+    [[ -f "$SRC_DIR/patches/$(basename "$f")" ]] || rm -f "$f"
+done
+green "  [ok] $PATCHES_DEST ($(ls "$SRC_DIR/patches"/*.patch | wc -l | tr -d ' ') records, $patch_changed updated)"
+
 # Remember the choice: the daemon reads this to re-apply the same scope.
+if [[ "$scope" == custom ]]; then
+    if printf '%s\n' "$MANUAL_JOBS" | cmp -s - "$JOBS_FILE"; then
+        green "  [ok] manual selection remembered: $(scope_label)"
+    else
+        printf '%s\n' "$MANUAL_JOBS" > "$JOBS_FILE.tmp"
+        chmod 644 "$JOBS_FILE.tmp"
+        chown root:wheel "$JOBS_FILE.tmp"
+        mv "$JOBS_FILE.tmp" "$JOBS_FILE"
+        green "  [ok] manual selection saved: $(scope_label)"
+    fi
+fi
 if [[ -r "$SCOPE_FILE" ]] && [[ "$(tr -d '[:space:]' < "$SCOPE_FILE")" == "$scope" ]]; then
     green "  [ok] scope remembered: $(scope_label)"
 else

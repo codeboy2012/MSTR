@@ -28,6 +28,8 @@ SCRIPT_DEST="/Library/Scripts/disable-screentime.sh"
 DAEMON_DEST="/Library/LaunchDaemons/com.disable-screentime.plist"
 DAEMON_LABEL="com.disable-screentime"
 SCOPE_FILE="/Library/Preferences/com.disable-screentime.scope"
+JOBS_FILE="/Library/Preferences/com.disable-screentime.jobs"
+PATCHES_DEST="/Library/Scripts/patches"
 
 red()   { printf '\033[31m%s\033[0m\n' "$1"; }
 green() { printf '\033[32m%s\033[0m\n' "$1"; }
@@ -45,14 +47,14 @@ for arg in "$@"; do
         --no-pull) pull=0 ;;
         *)
             red "Unknown option: $arg"
-            echo "usage: sudo bash $0 [--scope=all|screentime|family|signout|everything] [--no-pull]"
+            echo "usage: sudo bash $0 [--scope=all|screentime|family|signout|everything|custom] [--no-pull]"
             exit 1
             ;;
     esac
 done
 case "$scope" in
-    ""|all|screentime|family|signout|everything) ;;
-    *) red "Invalid scope: $scope (use all, screentime, family, signout or everything)"; exit 1 ;;
+    ""|all|screentime|family|signout|everything|custom) ;;
+    *) red "Invalid scope: $scope (use all, screentime, family, signout, everything or custom)"; exit 1 ;;
 esac
 
 scope_label() {
@@ -62,6 +64,7 @@ scope_label() {
         family)     echo "Family Controls only" ;;
         signout)    echo "Sign Out only" ;;
         everything) echo "Everything" ;;
+        custom)     echo "Manual ($(sed '/^$/d' "$JOBS_FILE" 2>/dev/null | wc -l | tr -d ' ') services)" ;;
     esac
 }
 
@@ -76,7 +79,7 @@ resolve_scope() {
         saved=$(tr -d '[:space:]' < "$SCOPE_FILE" 2>/dev/null || true)
     fi
     case "$saved" in
-        all|screentime|family|signout|everything) scope=$saved ;;
+        all|screentime|family|signout|everything|custom) scope=$saved ;;
         *) scope=all ;;
     esac
     if [[ "$1" -ne 1 || ! -t 0 ]]; then return; fi
@@ -86,14 +89,16 @@ resolve_scope() {
         screentime) def=3 ;;
         signout)    def=4 ;;
         everything) def=5 ;;
+        custom)     def=6 ;;
     esac
-    m1=""; m2=""; m3=""; m4=""; m5=""
+    m1=""; m2=""; m3=""; m4=""; m5=""; m6=""
     case "$def" in
         1) m1="   (current)" ;;
         2) m2="   (current)" ;;
         3) m3="   (current)" ;;
         4) m4="   (current)" ;;
         5) m5="   (current)" ;;
+        6) m6="   (current)" ;;
     esac
     echo
     echo "What should MSTR re-enable?"
@@ -102,7 +107,8 @@ resolve_scope() {
     echo "  3) Screen Time only$m3"
     echo "  4) Sign Out only$m4"
     echo "  5) Everything$m5"
-    printf 'Choose 1-5 [%s]: ' "$def"
+    echo "  6) The manual selection saved on this Mac$m6"
+    printf 'Choose 1-6 [%s]: ' "$def"
     read -r answer || answer=""
     case "${answer:-$def}" in
         1) scope=all ;;
@@ -110,6 +116,7 @@ resolve_scope() {
         3) scope=screentime ;;
         4) scope=signout ;;
         5) scope=everything ;;
+        6) scope=custom ;;
         *) red "Unrecognised choice, keeping $(scope_label)." ;;
     esac
     echo
@@ -171,6 +178,10 @@ dim "MSTR uninstaller (commit $COMMIT)"
 # ---------------------------------------------------------------------------
 resolve_scope 1
 dim "  [..] scope: $(scope_label)"
+if [[ "$scope" == custom && ! -r "$JOBS_FILE" ]]; then
+    red "  [fail] no manual selection is saved on this Mac ($JOBS_FILE is missing)"
+    exit 1
+fi
 
 if [[ ! -f "$PATCH_SRC" ]]; then
     red "  [fail] $PATCH_SRC is missing -- run this from a full clone of the repo"
@@ -197,7 +208,8 @@ fi
 # ---------------------------------------------------------------------------
 blue "==> Removing daemon and installed files"
 launchctl bootout "system/$DAEMON_LABEL" >/dev/null 2>&1 || true
-rm -f "$DAEMON_DEST" "$SCRIPT_DEST" "$SCOPE_FILE"
+rm -f "$DAEMON_DEST" "$SCRIPT_DEST" "$SCOPE_FILE" "$JOBS_FILE"
+rm -rf "$PATCHES_DEST"
 green "  [ok] $DAEMON_LABEL unloaded; installed files removed"
 
 # ---------------------------------------------------------------------------

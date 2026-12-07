@@ -1,0 +1,9 @@
+# Managed settings applied per user.
+LABEL=com.apple.ManagedSettingsAgent
+KIND=agent
+TITLE="Managed settings (user)"
+BUNDLE=com.apple.ManagedSettingsAgent
+EXEC=/System/Library/Frameworks/ManagedSettings.framework/Versions/A/ManagedSettingsAgent
+SCOPES="family all everything"
+SIMPLE="Applies managed restrictions to apps on this account."
+DETAIL="ManagedSettingsAgent takes the restriction declarations that arrive for the user and pushes them into the apps that honour them, which is how modern Screen Time limits reach Safari, the App Store and games. No agent means the declarations are never applied."

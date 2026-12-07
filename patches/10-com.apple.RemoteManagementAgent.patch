@@ -1,0 +1,9 @@
+# Remote Management, user half -- carries modern restriction declarations.
+LABEL=com.apple.RemoteManagementAgent
+KIND=agent
+TITLE="Remote Management (user)"
+BUNDLE=com.apple.RemoteManagementAgent
+EXEC=/System/Library/PrivateFrameworks/RemoteManagement.framework/RemoteManagementAgent
+SCOPES="screentime family all everything"
+SIMPLE="Serves management declarations, including Screen Time limits, to this user."
+DETAIL="On macOS 15 and later, Screen Time and family restrictions can arrive as management declarations rather than legacy preferences. RemoteManagementAgent serves those declarations for the logged-in user; leaving it running means the store can still hand limits to the enforcers."

@@ -1,0 +1,9 @@
+# Screen Time notification delivery.
+LABEL=com.apple.familynotificationd
+KIND=agent
+TITLE="Screen Time notifications"
+BUNDLE=com.apple.familynotificationd
+EXEC=/System/Library/PrivateFrameworks/FamilyNotification.framework/familynotificationd
+SCOPES="family all everything"
+SIMPLE="Sends time-limit and downtime notifications."
+DETAIL="familynotificationd delivers the Screen Time warnings: five minutes left, downtime starting, a request waiting for approval. With it off those notifications do not appear even if a limit somewhere still exists."

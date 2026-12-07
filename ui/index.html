@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MSTR — this Mac</title>
+<style>
+  :root {
+    --bg: #0b0d11;
+    --bg2: #101418;
+    --panel: #141920;
+    --panel2: #1a2029;
+    --line: #242c37;
+    --text: #e9eef6;
+    --muted: #99a5b8;
+    --accent: #7cf0b2;
+    --accent-dim: #1f4636;
+    --warn: #f3c97b;
+    --bad: #ff8a80;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f6f9; --bg2: #eef1f6; --panel: #ffffff; --panel2: #f6f8fb;
+      --line: #dfe5ee; --text: #131820; --muted: #5c6879;
+      --accent: #0f9d63; --accent-dim: #d8f3e5; --warn: #9a6400; --bad: #c0392b;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: radial-gradient(1100px 520px at 12% -10%, var(--panel2), transparent 60%), var(--bg);
+    color: var(--text);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    padding: 34px 22px 60px;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  header.top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 26px; }
+  .brand { display: flex; align-items: center; gap: 14px; margin-right: auto; }
+  .logo {
+    width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center;
+    background: linear-gradient(150deg, var(--accent), #3f8cff);
+    color: #04120c; font-weight: 800; font-size: 22px; letter-spacing: -0.5px;
+  }
+  h1 { font-size: 21px; margin: 0; letter-spacing: -0.2px; }
+  .sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
+  .pill {
+    padding: 7px 14px; border-radius: 999px; font-weight: 600; font-size: 13px;
+    border: 1px solid var(--line); background: var(--panel); white-space: nowrap;
+  }
+  .pill.good { color: var(--accent); border-color: var(--accent-dim); }
+  .pill.warn { color: var(--warn); }
+  .pill.bad  { color: var(--bad); }
+  .banner {
+    border: 1px solid var(--line); background: var(--panel2); color: var(--muted);
+    padding: 10px 14px; border-radius: 12px; font-size: 13px; margin-bottom: 20px;
+  }
+  .banner b { color: var(--text); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(158px, 1fr)); gap: 10px; margin-bottom: 22px; }
+  .fact { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 13px 14px; }
+  .fact .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .07em; }
+  .fact .v { font-weight: 620; margin-top: 4px; font-size: 15px; overflow-wrap: anywhere; }
+  .fact .v.ok { color: var(--accent); }
+  .fact .v.off { color: var(--bad); }
+  .fact .v.note { color: var(--warn); font-weight: 550; font-size: 13.5px; }
+  section.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 18px 18px 16px; margin-bottom: 18px; }
+  .panel-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .panel-head h2 { font-size: 15px; margin: 0; letter-spacing: .01em; margin-right: auto; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+  .seg button {
+    border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px;
+    padding: 5px 12px; cursor: pointer;
+  }
+  .seg button.on { background: var(--accent-dim); color: var(--accent); font-weight: 620; }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; }
+  .chip {
+    font: 12px/1 var(--mono); color: var(--muted); border: 1px solid var(--line);
+    background: var(--panel2); border-radius: 999px; padding: 6px 10px;
+  }
+  .chip.in { color: var(--accent); border-color: var(--accent-dim); }
+  .empty { color: var(--muted); font-size: 13px; }
+  .list { display: grid; gap: 9px; }
+  .svc { border: 1px solid var(--line); border-radius: 13px; padding: 13px 14px; background: var(--panel2); }
+  .svc.on { border-color: var(--accent-dim); }
+  .svc-head { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; align-self: center; }
+  .dot.on { background: var(--accent); }
+  .dot.miss { background: var(--warn); }
+  .svc h3 { font-size: 14.5px; margin: 0; font-weight: 640; }
+  .tag { font: 11px/1 var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+  .svc p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; }
+  .svc p.detail { color: var(--text); }
+  .ids { margin-top: 9px; display: none; gap: 4px 18px; flex-wrap: wrap; }
+  body.detailed .ids { display: flex; }
+  .ids div { font: 11.5px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .ids span { color: var(--text); }
+  pre {
+    margin: 0; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px;
+    padding: 13px 14px; overflow-x: auto; font: 12.5px/1.7 var(--mono); color: var(--text);
+  }
+  pre .c { color: var(--muted); }
+  footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 26px; }
+  footer code { font-family: var(--mono); color: var(--text); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <div class="logo">M</div>
+      <div>
+        <h1>MSTR</h1>
+        <p class="sub">What this Mac reports, and what MSTR switched off</p>
+      </div>
+    </div>
+    <div class="pill" id="verdict">reading…</div>
+  </header>
+
+  <div class="banner" id="banner" hidden>
+    <b>Sample view.</b> These are invented values so the layout can be seen. Run
+    <code>bash install.sh --ui</code> (or double-click <b>MSTR Status.command</b>) to render this Mac's real state.
+  </div>
+
+  <div class="facts" id="facts"></div>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Current plan</h2>
+      <span class="empty" id="plan-note"></span>
+    </div>
+    <div class="chips" id="plan"></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Services MSTR knows about</h2>
+      <div class="seg" id="filter">
+        <button data-f="plan" class="on">In the plan</button>
+        <button data-f="all">All</button>
+      </div>
+      <div class="seg" id="view">
+        <button data-v="simple" class="on">Simple</button>
+        <button data-v="detail">Detailed</button>
+      </div>
+    </div>
+    <div class="list" id="list"></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Run it</h2></div>
+    <pre id="cmds"></pre>
+  </section>
+
+  <footer>
+    <span id="stamp"></span><br>
+    Each service above is one file in <code>patches/</code>; the installer, the uninstaller and this page all read them.
+  </footer>
+</div>
+
+<!--MSTR_DATA-->
+
+<script>
+(function () {
+  const DEMO = {
+    generated: "2026-12-07T12:00:00Z",
+    scope: "all",
+    plan: ["com.apple.ScreenTimeAgent", "com.apple.UsageTrackingAgent", "com.apple.FamilyControlsAgent", "com.apple.familycircled"],
+    host: { os: "macOS 26.7.3 (x86_64)", model: "MacBookPro16,1", sip: false, arv: false, filevault: false,
+            account: ["TEEN", "14", "Lincoln"], commit: "sample" },
+    patches: [
+      { label: "com.apple.ScreenTimeAgent", kind: "agent", title: "Screen Time dashboard",
+        bundle: "com.apple.ScreenTimeAgent",
+        exec: "/System/Library/PrivateFrameworks/ScreenTimeCore.framework/Versions/A/ScreenTimeAgent",
+        scopes: "screentime all everything", inPlan: true, present: true, disabled: true,
+        simple: "Draws the Screen Time dashboard and keeps its totals.",
+        detail: "Owns the Screen Time app state: dashboard totals, per-app and per-website summaries, and the schedules it shows you." },
+      { label: "com.apple.UsageTrackingAgent", kind: "agent", title: "Usage tracking",
+        bundle: "com.apple.UsageTrackingAgent",
+        exec: "/System/Library/PrivateFrameworks/UsageTracking.framework/Versions/A/UsageTrackingAgent",
+        scopes: "screentime all everything", inPlan: true, present: true, disabled: true,
+        simple: "Records which apps and websites you use, for Screen Time.",
+        detail: "Writes the local usage database that every report, limit and downtime window is calculated from." },
+      { label: "com.apple.familycircled", kind: "agent", title: "Family Circle",
+        bundle: "com.apple.familycircled",
+        exec: "/System/Library/PrivateFrameworks/FamilyCircle.framework/Versions/A/Resources/familycircled",
+        scopes: "family signout all everything", inPlan: true, present: true, disabled: true,
+        simple: "Makes the Mac aware it belongs to a family; gates Sign Out.",
+        detail: "Maintains this Mac's family membership and carries iCloud Family Sharing data. That knowledge is also what greys out Sign Out." },
+      { label: "com.apple.askpermissiond", kind: "agent", title: "Ask to Buy queue",
+        bundle: "com.apple.askpermissiond",
+        exec: "/System/Library/PrivateFrameworks/AskPermission.framework/Versions/A/Resources/askpermissiond",
+        scopes: "everything", inPlan: false, present: true, disabled: false,
+        simple: "Queues purchase requests that need a parent's approval.",
+        detail: "Receives an Ask to Buy request, parks it until a parent answers, and reports the answer back." }
+    ]
+  };
+
+  const raw = document.getElementById("mstr-data");
+  const data = raw ? JSON.parse(raw.textContent) : DEMO;
+  const isDemo = !raw;
+  const patches = data.patches || [];
+  const plan = new Set(data.plan || []);
+  const host = data.host || {};
+
+  document.getElementById("banner").hidden = !isDemo;
+
+  const planPatches = patches.filter(p => plan.has(p.label));
+  const applied = planPatches.filter(p => p.present && p.disabled).length;
+  const verdict = document.getElementById("verdict");
+  if (!planPatches.length) {
+    verdict.textContent = "No plan yet";
+    verdict.className = "pill warn";
+  } else if (applied === planPatches.length) {
+    verdict.textContent = "Applied on this Mac";
+    verdict.className = "pill good";
+  } else if (applied === 0) {
+    verdict.textContent = "Not applied";
+    verdict.className = "pill bad";
+  } else {
+    verdict.textContent = "Partly applied — " + applied + " of " + planPatches.length;
+    verdict.className = "pill warn";
+  }
+
+  function fact(k, v, cls) {
+    const el = document.createElement("div");
+    el.className = "fact";
+    const kk = document.createElement("div"); kk.className = "k"; kk.textContent = k;
+    const vv = document.createElement("div"); vv.className = "v" + (cls ? " " + cls : ""); vv.textContent = v;
+    el.append(kk, vv);
+    return el;
+  }
+  const facts = document.getElementById("facts");
+  facts.append(
+    fact("macOS", host.os || "unknown"),
+    fact("Model", host.model || "unknown"),
+    fact("System Integrity Protection", host.sip ? "enabled" : "disabled", host.sip ? "off" : "ok"),
+    fact("Authenticated Root", host.arv ? "enabled" : "disabled", host.arv ? "off" : "ok"),
+    fact("FileVault", host.filevault ? "on" : "off", host.filevault ? "off" : "ok")
+  );
+  const acct = Array.isArray(host.account) && host.account.length ? host.account : null;
+  if (acct) {
+    const type = String(acct[0] || "").toLowerCase();
+    const who = acct[2] ? acct[2] : "this account";
+    const age = acct[1] ? ", age " + acct[1] : "";
+    facts.append(fact("Apple Account", type + " account · " + who + age +
+      " — Sign Out is Apple's call", "note"));
+  } else {
+    facts.append(fact("Apple Account", "standard — Sign Out is decided here", "ok"));
+  }
+  facts.append(fact("Patch set", (host.commit && host.commit !== "sample" ? "commit " + host.commit : "this clone")));
+
+  const planEl = document.getElementById("plan");
+  if (!planPatches.length) {
+    const e = document.createElement("span"); e.className = "empty";
+    e.textContent = "Nothing selected.";
+    planEl.append(e);
+  }
+  planPatches.forEach(p => {
+    const c = document.createElement("span");
+    c.className = "chip in";
+    c.textContent = p.label;
+    c.title = p.title;
+    planEl.append(c);
+  });
+  document.getElementById("plan-note").textContent =
+    planPatches.length + " of " + patches.length + " services · " + applied + " switched off";
+
+  const list = document.getElementById("list");
+  let filter = "plan";
+  function render() {
+    list.textContent = "";
+    const shown = patches.filter(p => filter === "all" || plan.has(p.label));
+    if (!shown.length) {
+      const e = document.createElement("div"); e.className = "empty";
+      e.textContent = filter === "plan" ? "No services in the plan." : "No patch records found.";
+      list.append(e);
+      return;
+    }
+    shown.forEach(p => {
+      const card = document.createElement("article");
+      card.className = "svc" + (p.disabled ? " on" : "");
+
+      const head = document.createElement("div"); head.className = "svc-head";
+      const dot = document.createElement("span");
+      dot.className = "dot" + (p.disabled ? " on" : (p.present ? "" : " miss"));
+      const h3 = document.createElement("h3"); h3.textContent = p.title;
+      const tag = document.createElement("span"); tag.className = "tag"; tag.textContent = p.kind;
+      const state = document.createElement("span"); state.className = "tag";
+      state.textContent = p.disabled ? "disabled" : (p.present ? "running" : "not on this macOS");
+      head.append(dot, h3, tag, state);
+      if (!plan.has(p.label)) {
+        const not = document.createElement("span"); not.className = "tag"; not.textContent = "not in plan";
+        head.append(not);
+      }
+
+      const simple = document.createElement("p");
+      simple.textContent = p.simple || "";
+      const detail = document.createElement("p");
+      detail.className = "detail";
+      detail.textContent = p.detail || "";
+      detail.hidden = !document.body.classList.contains("detailed");
+
+      const ids = document.createElement("div"); ids.className = "ids";
+      [["bundle id", p.bundle], ["process", p.exec], ["scopes", p.scopes]].forEach(([k, v]) => {
+        if (!v) return;
+        const d = document.createElement("div");
+        d.textContent = k + ": ";
+        const s = document.createElement("span"); s.textContent = v;
+        d.append(s);
+        ids.append(d);
+      });
+
+      card.append(head, simple, detail, ids);
+      list.append(card);
+    });
+  }
+
+  document.querySelectorAll("#filter button").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("#filter button").forEach(x => x.classList.toggle("on", x === b));
+    filter = b.dataset.f;
+    render();
+  }));
+  document.querySelectorAll("#view button").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("#view button").forEach(x => x.classList.toggle("on", x === b));
+    document.body.classList.toggle("detailed", b.dataset.v === "detail");
+    document.querySelectorAll(".svc p.detail").forEach(el => { el.hidden = b.dataset.v !== "detail"; });
+  }));
+  render();
+
+  document.getElementById("cmds").innerHTML =
+    '<span class="c"># this Mac, read-only</span>\n' +
+    'bash install.sh --check\n\n' +
+    '<span class="c"># what every service is</span>\n' +
+    'bash install.sh --list\n\n' +
+    '<span class="c"># pick services yourself</span>\n' +
+    'sudo bash install.sh --manual\n\n' +
+    '<span class="c"># refresh this page</span>\n' +
+    'bash install.sh --ui';
+
+  document.getElementById("stamp").textContent =
+    (isDemo ? "Sample data" : "Generated " + new Date(data.generated).toLocaleString()) +
+    " · plan: " + (data.scope || "none");
+})();
+</script>
+</body>
+</html>

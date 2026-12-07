@@ -1,0 +1,9 @@
+# Screen Time settings agent.
+LABEL=com.apple.ScreenTimeSettingsAgent
+KIND=agent
+TITLE="Screen Time settings"
+BUNDLE=com.apple.ScreenTimeSettingsAgent
+EXEC=/System/Library/PrivateFrameworks/ScreenTimeSettingsFoundation.framework/Versions/A/ScreenTimeSettingsAgent
+SCOPES="screentime all everything"
+SIMPLE="Reads and writes the Screen Time settings themselves."
+DETAIL="This agent is the bridge between the Screen Time pane and the store that holds limits, downtime and always-allowed lists. Disabling it means those settings cannot be read or changed from this Mac, which is what makes the pane empty rather than merely quiet."

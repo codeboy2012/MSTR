@@ -1,0 +1,9 @@
+# Family Controls enforcement for the logged-in user.
+LABEL=com.apple.FamilyControlsAgent
+KIND=agent
+TITLE="Family Controls enforcement (user)"
+BUNDLE=com.apple.FamilyControlsAgent
+EXEC=/System/Library/Frameworks/FamilyControls.framework/Versions/A/FamilyControlsAgent
+SCOPES="family all everything"
+SIMPLE="Enforces parental controls for the signed-in user."
+DETAIL="FamilyControlsAgent applies the Family Controls rules that belong to the logged-in account: blocked apps, allowed apps, web filtering and the shields that sit over restricted apps. Disabling it removes the enforcer, so rules that still exist on disk are not applied."

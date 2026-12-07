@@ -1,0 +1,9 @@
+# Parental Controls daemon (parentalcontrolsd).
+LABEL=com.apple.familycontrols
+KIND=daemon
+TITLE="Parental Controls daemon"
+BUNDLE=com.apple.familycontrols
+EXEC=/System/Library/PrivateFrameworks/FamilyControls.framework/Resources/parentalcontrolsd
+SCOPES="family all everything"
+SIMPLE="System-wide enforcement of parental controls."
+DETAIL="parentalcontrolsd is the system-level enforcer behind Family Controls: it starts before login and applies restrictions to every process, including ones that never load a user agent. It is the daemon counterpart of FamilyControlsAgent."

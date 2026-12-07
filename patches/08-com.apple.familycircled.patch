@@ -1,0 +1,9 @@
+# Family Circle: the Mac's family membership, and the gate on Sign Out.
+LABEL=com.apple.familycircled
+KIND=agent
+TITLE="Family Circle"
+BUNDLE=com.apple.familycircled
+EXEC=/System/Library/PrivateFrameworks/FamilyCircle.framework/Versions/A/Resources/familycircled
+SCOPES="family signout all everything"
+SIMPLE="Makes the Mac aware it belongs to a family; gates Sign Out."
+DETAIL="familycircled caches and maintains this Mac's family membership: who the members are, the family's sharing state, and the fact that this account is managed. That knowledge is also what greys out Sign Out, and it feeds the Family pane. It carries iCloud Family Sharing data as well, which is why option 4 says it reaches past Screen Time."

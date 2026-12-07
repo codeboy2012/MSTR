@@ -1,0 +1,9 @@
+# Usage database writer.
+LABEL=com.apple.UsageTrackingAgent
+KIND=agent
+TITLE="Usage tracking"
+BUNDLE=com.apple.UsageTrackingAgent
+EXEC=/System/Library/PrivateFrameworks/UsageTracking.framework/Versions/A/UsageTrackingAgent
+SCOPES="screentime all everything"
+SIMPLE="Records which apps and websites you use, for Screen Time."
+DETAIL="UsageTrackingAgent writes the local usage database that every Screen Time report, limit and downtime window is calculated from. With no writer the database stops growing, so there is no usage for a parent to see and nothing new to enforce against."

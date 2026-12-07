@@ -14,13 +14,19 @@
 # Requires: macOS 11+ (sealed System volume), SIP disabled and Authenticated
 # Root disabled -- --create-snapshot needs both off.
 #
-# Usage: disable-screentime.sh [--check] [--enable] [--debug] [--scope=all|screentime|family|signout|everything]
+# Usage: disable-screentime.sh [--check] [--enable] [--debug] [--list] [--json]
+#                            [--scope=all|screentime|family|signout|everything|custom]
 #   --scope   what to act on. all = Screen Time + Family Controls (default),
 #             screentime = Screen Time jobs only, family = Family Controls only,
 #             signout = only the family-membership daemon, to unblock the Apple
 #             Account Sign Out button without touching Screen Time,
 #             everything = all of the above plus purchase approvals and the
-#             device-management services that carry restrictions.
+#             device-management services that carry restrictions,
+#             custom = exactly the labels saved in the manual-selection file.
+#   --list    print every patch file (kind, label, scopes, title) and exit.
+#             Read-only; no root needed.
+#   --json    print this Mac's patch state as JSON (used by the status app).
+#             Read-only; no root needed.
 #   --enable  the reverse: delete Disabled so the jobs start again. Used by
 #             uninstall.sh; --check then means "already enabled".
 #   --check   report state only: exit 0 = patched, 1 = patch still needed.
@@ -37,63 +43,41 @@ set -uo pipefail
 AGENT_DIR=/System/Library/LaunchAgents
 DAEMON_DIR=/System/Library/LaunchDaemons
 SCOPE_FILE=/Library/Preferences/com.disable-screentime.scope
+JOBS_FILE=/Library/Preferences/com.disable-screentime.jobs
 PB=/usr/libexec/PlistBuddy
 
-# Screen Time: dashboard, enforcement, and the usage database writer.
-SCREEN_AGENTS="com.apple.ScreenTimeAgent
-com.apple.ScreenTimeSettingsAgent
-com.apple.UsageTrackingAgent"
-
-# Family Controls: parental controls, their UI agents, ask/approval
-# notifications, the managed-settings enforcer and Family Circle. familycircled
-# is what makes the Mac aware it is in a family, which is also what gates the
-# Apple Account "Sign Out" button; it carries iCloud Family Sharing data too, so
-# disabling it turns the Family pane off as well.
-FAMILY_AGENTS="com.apple.FamilyControlsAgent
-com.apple.familycontrols.useragent
-com.apple.familynotificationd
-com.apple.ManagedSettingsAgent
-com.apple.familycircled"
-FAMILY_DAEMONS="com.apple.familycontrols"
-
-# On macOS 15+ restrictions (Screen Time limits, family controls) arrive as
-# declarations through RemoteManagement, not only through the legacy agents
-# above; disabling these stops the store being served and enforced. Needed by
-# both scopes, since RemoteManagement carries Screen Time settings too.
-MANAGED_AGENTS="com.apple.RemoteManagementAgent"
-MANAGED_DAEMONS="com.apple.remotemanagementd"
-
-# Sign Out scope: on a family Mac it is Family Circle that knows the Mac belongs
-# to a family, and that knowledge is what hides the Apple Account Sign Out
-# button. Disabling only this leaves Screen Time and its limits running.
-SIGNOUT_AGENTS="com.apple.familycircled"
-
-# Everything: the purchase-approval services on top of all of the above. Those
-# are the remaining *blockers* -- a request that needs a yes before it proceeds.
-# Deliberately not included, because they are not restriction brokers and would
-# break unrelated things: com.apple.managedappdistributionagent/d (installs
-# distributed apps), com.apple.managedcorespotlightd (indexes managed content),
-# the legacy com.apple.ManagedClient* stack (managed preferences in general, not
-# just restrictions) and devicemanagementclient.managedeventsd (event reporting).
-EXTRA_AGENTS="com.apple.askpermissiond
-com.apple.AskPermissionUI
-com.apple.asktod"
-EXTRA_DAEMONS=""
+# Every launchd job this tool can touch is one file in patches/: its label, its
+# process path, its bundle id, the scopes that include it and what it does. No
+# job list lives in this script, so the installer, the uninstaller and the
+# status app cannot disagree about what a scope means.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PATCHES_DIR=""
+for d in ${MSTR_PATCHES:-} "$HERE/patches" "$HERE/../patches" /Library/Scripts/patches; do
+    if [[ -d "$d" ]]; then PATCHES_DIR="$d"; break; fi
+done
+PATCH_FILES=()
+for f in "$PATCHES_DIR"/*.patch; do
+    [[ -f "$f" ]] && PATCH_FILES+=("$f")
+done
 
 say() { echo "disable-screentime: $*"; }
 
 check=0
 enable=0
 debug_enabled=0
+list=0
+json=0
 scope=""
 for arg in "$@"; do
     case "$arg" in
         --check) check=1 ;;
         --enable) enable=1 ;;
         --debug) debug_enabled=1 ;;
+        --list) list=1 ;;
+        --json) json=1 ;;
         --scope=*) scope=${arg#--scope=} ;;
         *)
-            say "error: unknown option '$arg' (use --check, --enable, --debug, --scope=...)" >&2
+            say "error: unknown option '$arg' (use --check, --enable, --debug, --list, --json, --scope=...)" >&2
             exit 1
             ;;
     esac
@@ -104,22 +88,60 @@ if [[ -z "$scope" && -r "$SCOPE_FILE" ]]; then
     scope=$(tr -d '[:space:]' < "$SCOPE_FILE")
 fi
 case "$scope" in
-    all|screentime|family|signout|everything) ;;
+    all|screentime|family|signout|everything|custom) ;;
     *) scope=all ;;
 esac
 
-case "$scope" in
-    all)        AGENT_JOBS="$SCREEN_AGENTS $FAMILY_AGENTS $MANAGED_AGENTS"
-                DAEMON_JOBS="$FAMILY_DAEMONS $MANAGED_DAEMONS" ;;
-    screentime) AGENT_JOBS="$SCREEN_AGENTS $MANAGED_AGENTS"
-                DAEMON_JOBS="$MANAGED_DAEMONS" ;;
-    family)     AGENT_JOBS="$FAMILY_AGENTS $MANAGED_AGENTS"
-                DAEMON_JOBS="$FAMILY_DAEMONS $MANAGED_DAEMONS" ;;
-    signout)    AGENT_JOBS="$SIGNOUT_AGENTS"
-                DAEMON_JOBS="" ;;
-    everything) AGENT_JOBS="$SCREEN_AGENTS $FAMILY_AGENTS $MANAGED_AGENTS $EXTRA_AGENTS"
-                DAEMON_JOBS="$FAMILY_DAEMONS $MANAGED_DAEMONS $EXTRA_DAEMONS" ;;
-esac
+# Load one patch file into LABEL/KIND/TITLE/BUNDLE/EXEC/SCOPES/SIMPLE/DETAIL.
+# The variables are cleared first so a short file cannot inherit the previous
+# file's values, and a missing one is a hard error rather than a silent skip.
+load_patch() {
+    LABEL=""; KIND=""; TITLE=""; BUNDLE=""; EXEC=""; SCOPES=""; SIMPLE=""; DETAIL=""
+    # shellcheck disable=SC1090
+    . "$1" >/dev/null 2>&1 || { say "error: cannot read $1" >&2; exit 1; }
+    [[ -n "$LABEL" && -n "$KIND" && -n "$SCOPES" ]] \
+        || { say "error: $1 is missing LABEL, KIND or SCOPES" >&2; exit 1; }
+}
+
+no_patches() {
+    say "error: no patch files found (expected $HERE/patches/*.patch)" >&2
+    exit 1
+}
+
+# "<kind> <label>" for every patch in a scope, in file order. `custom` is the
+# user's own pick, saved by the installer in JOBS_FILE.
+job_pairs() {
+    local f want=""
+    [[ ${#PATCH_FILES[@]} -gt 0 ]] || no_patches
+    if [[ "$1" == custom ]]; then
+        [[ -r "$JOBS_FILE" ]] || {
+            say "error: no manual selection saved in $JOBS_FILE" >&2
+            exit 1
+        }
+        want=" $(tr -d '[:blank:]' < "$JOBS_FILE" | sed '/^$/d' | tr '\n' ' ') "
+    fi
+    for f in "${PATCH_FILES[@]}"; do
+        load_patch "$f"
+        if [[ "$1" == custom ]]; then
+            case "$want" in *" $LABEL "*) printf '%s %s\n' "$KIND" "$LABEL" ;; esac
+        else
+            case " $SCOPES " in *" $1 "*) printf '%s %s\n' "$KIND" "$LABEL" ;; esac
+        fi
+    done
+}
+
+# --list: the whole catalogue, read-only, no root. What the status app and the
+# README's patch table are both built from.
+if [[ "$list" -eq 1 ]]; then
+    [[ ${#PATCH_FILES[@]} -gt 0 ]] || no_patches
+    for f in "${PATCH_FILES[@]}"; do
+        load_patch "$f"
+        printf '%s\t%s\t%s\t%s\n' "$KIND" "$LABEL" "$(echo $SCOPES)" "$TITLE"
+    done
+    exit 0
+fi
+
+JOB_PAIRS="$(job_pairs "$scope")"
 
 debug() { # magenta, stderr, always exits 0 so the caller's status is unaffected
     [[ "$debug_enabled" -eq 1 ]] && printf '\033[35m[debug]\033[0m %s\n' "$*" >&2
@@ -136,13 +158,14 @@ debug "args=[$*] scope=$scope shell=$BASH_VERSION uid=$(id -u)"
 # A release that drops or renames one is handled by skipping it -- no globbing
 # for look-alike plists, so nothing Apple didn't mean gets disabled.
 jobs() {
-    local name
-    for name in $AGENT_JOBS; do
-        [[ -f "$AGENT_DIR/$name.plist" ]] && echo "LaunchAgents/$name"
-    done
-    for name in $DAEMON_JOBS; do
-        [[ -f "$DAEMON_DIR/$name.plist" ]] && echo "LaunchDaemons/$name"
-    done
+    local kind name
+    while read -r kind name; do
+        [[ -n "$name" ]] || continue
+        case "$kind" in
+            agent)  [[ -f "$AGENT_DIR/$name.plist" ]] && echo "LaunchAgents/$name" ;;
+            daemon) [[ -f "$DAEMON_DIR/$name.plist" ]] && echo "LaunchDaemons/$name" ;;
+        esac
+    done <<<"$JOB_PAIRS"
 }
 
 # Jobs that still need the patch (Disabled != true).
@@ -170,6 +193,38 @@ fi
 for job in $present; do
     debug "$job -> Disabled=$("$PB" -c "Print :Disabled" "/System/Library/$job.plist" 2>/dev/null || echo '<unset>')"
 done
+
+# --json: one snapshot of every patch and this Mac's state, for the status app.
+# Read-only and root-free; the app never learns anything `--check` could not.
+if [[ "$json" -eq 1 ]]; then
+    json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\t\r\n'; }
+    plan_names=" $(printf '%s\n' "$JOB_PAIRS" | awk '{print $2}' | tr '\n' ' ') "
+    plan_json=""
+    for name in $plan_names; do
+        plan_json="$plan_json${plan_json:+,}\"$(json_escape "$name")\""
+    done
+    printf '{"version":1,"generated":"%s","scope":"%s","plan":[%s],"patches":[' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(json_escape "$scope")" "$plan_json"
+    first=1
+    for f in "${PATCH_FILES[@]}"; do
+        load_patch "$f"
+        plist="$AGENT_DIR/$LABEL.plist"
+        [[ "$KIND" == daemon ]] && plist="$DAEMON_DIR/$LABEL.plist"
+        p=1; [[ -f "$plist" ]] || p=0
+        dis=0
+        [[ "$("$PB" -c "Print :Disabled" "$plist" 2>/dev/null)" == "true" ]] && dis=1
+        inplan=0
+        case " $plan_names " in *" $LABEL "*) inplan=1 ;; esac
+        [[ "$first" -eq 1 ]] || printf ','
+        first=0
+        printf '{"label":"%s","kind":"%s","title":"%s","bundle":"%s","exec":"%s","scopes":"%s","simple":"%s","detail":"%s","present":%s,"disabled":%s,"inPlan":%s}' \
+            "$(json_escape "$LABEL")" "$(json_escape "$KIND")" "$(json_escape "$TITLE")" \
+            "$(json_escape "$BUNDLE")" "$(json_escape "$EXEC")" "$(json_escape "$SCOPES")" \
+            "$(json_escape "$SIMPLE")" "$(json_escape "$DETAIL")" "$p" "$dis" "$inplan"
+    done
+    printf ']}\n'
+    exit 0
+fi
 
 if [[ "$enable" -eq 1 ]]; then
     todo=$(still_disabled $present)
