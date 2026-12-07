@@ -38,7 +38,9 @@ KEYS = {
 pid, fd = pty.fork()
 if pid == 0:
     os.environ["PATH"] = fakebin + ":" + os.environ.get("PATH", "")
-    os.environ.update(TERM="xterm", LINES="24", COLUMNS="100")
+    os.environ.update(TERM="xterm",
+                      LINES=os.environ.get("TUI_LINES", "24"),
+                      COLUMNS=os.environ.get("TUI_COLS", "100"))
     os.chdir(repo)
     os.execv("/bin/bash", ["/bin/bash", "lib/mstr-tui.sh",
                            "--scope=screentime", "--out=" + outfile])

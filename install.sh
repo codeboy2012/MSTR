@@ -56,7 +56,7 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-VERSION="1.5.2"
+VERSION="1.5.3"
 # safe.directory only for this one path: as root, git otherwise refuses a
 # user-owned repo with "dubious ownership" and the stamp would read "unknown".
 COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -349,12 +349,18 @@ family_minor() {
 # Other real local accounts: the patch is system-wide, so a second person on
 # this Mac loses Screen Time too. A warning, never a blocker.
 other_users() {
-    # Run through sudo, the effective user is root: the person who asked for
-    # this is SUDO_USER, and must not be reported as "another account".
-    local me="${SUDO_USER:-$(id -un)}"
+    # Run through an elevation helper, the effective user is root and there may
+    # be no SUDO_USER: the person who asked is whoever owns the console (or is
+    # SUDO_USER). None of those, and no system account, is "another account".
+    local me others
+    me="${SUDO_USER:-$(stat -f '%Su' /dev/console 2>/dev/null || id -un)}"
+    others="$(id -un) ${SUDO_USER:-} root daemon nobody"
     dscl . -list /Users UniqueID 2>/dev/null \
-        | awk -v me="$me" '$2 >= 501 && $2 < 65534 && $1 != me && $1 != "root" \
-                            && $1 != "daemon" && $1 != "nobody" && $1 !~ /^_/ { print $1 }'
+        | awk -v me="$me" -v others="$others" 'BEGIN { n = split(others, skip, " ") }
+            $2 >= 501 && $2 < 65534 && $1 != me && $1 !~ /^_/ {
+                for (i = 1; i <= n; i++) if ($1 == skip[i]) next
+                print $1
+            }'
 }
 multiuser_notice() {
     local others

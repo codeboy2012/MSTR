@@ -124,6 +124,13 @@ PATH="$TMP/bin-users1:$PATH" SUDO_USER="$(id -un)" \
 grep -q 'other accounts on this Mac' "$TMP/users1.out" \
     && bad "elevated user was reported as another account" || ok "elevated user is not reported as another account"
 
+mkdir -p "$TMP/bin-users2"
+printf '#!/bin/bash\nprintf "%%s 501\\n" "$(id -un)"\nprintf "root 0\\n"\n' > "$TMP/bin-users2/dscl"
+chmod +x "$TMP/bin-users2/dscl"
+PATH="$TMP/bin-users2:$PATH" "$SH" install.sh --no-pull --check --scope=all >"$TMP/users2.out" 2>&1
+grep -q 'other accounts on this Mac' "$TMP/users2.out" \
+    && bad "console user reported as another account without SUDO_USER" || ok "console user is not reported when no SUDO_USER is set"
+
 # ---------------------------------------------------------------------------
 section "terminal app"
 run_tui() {   # description keys wanted-exit wanted-file
@@ -150,6 +157,7 @@ if command -v python3 >/dev/null 2>&1; then
     run_tui "right arrow does not quit" "n,right,space,enter" 0 com.apple.ScreenTimeAgent
     run_tui "q quits" "q" 1
     run_tui "bare ESC quits" "esc" 1
+    TUI_LINES=20 TUI_COLS=70 run_tui "small terminal: down space enter" "n,down,space,enter" 0 com.apple.ScreenTimeSettingsAgent
     "$SH" lib/mstr-tui.sh </dev/null >/dev/null 2>&1
     [[ $? -eq 1 ]] && ok "refuses to run without a terminal" || bad "should refuse without a terminal"
 else
@@ -163,6 +171,12 @@ n=$(bash bin/mstr --list-jobs | tail -n +2 | grep -c .)
 bash bin/mstr --help | grep -q 'mstr pause' && ok "mstr --help mentions pause" || bad "mstr --help incomplete"
 bash bin/mstr pause 2h >/dev/null 2>&1
 [[ $? -eq 1 ]] && ok "mstr pause refuses without root" || bad "mstr pause should refuse without root"
+out=$(bash bin/mstr pause 2h --dry-run 2>&1)
+rc=$?
+[[ "$rc" -eq 0 ]] && printf '%s' "$out" | grep -q 'would pause until' \
+    && ok "mstr pause --dry-run previews without root" || bad "mstr pause --dry-run failed: $out"
+bash bin/mstr pause nonsense --dry-run >/dev/null 2>&1
+[[ $? -eq 1 ]] && ok "mstr pause rejects a bad duration" || bad "mstr pause accepted a bad duration"
 
 # ---------------------------------------------------------------------------
 section "shellcheck"

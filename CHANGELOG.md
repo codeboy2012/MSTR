@@ -4,6 +4,19 @@ Tags match `install.sh --version` (installer version and commit). `install.sh --
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible.
 
+## v1.5.3 — 2026-12-07
+
+### Fixed
+
+- The second-account notice still named the person who started the run when the
+  elevation helper sets no `SUDO_USER`; it now also excludes the console owner,
+  and never counts root/daemon/nobody.
+
+### Added
+
+- Tests: small-terminal layout (20x70), `mstr pause --dry-run`, bad-duration
+  handling, and the console-owner exclusion. 43 checks.
+
 ## v1.5.2 — 2026-12-07
 
 ### Fixed
