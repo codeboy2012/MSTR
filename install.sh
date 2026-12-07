@@ -220,6 +220,26 @@ family_minor() {
         }'
 }
 
+# The one explanation both --check and a refused option 4 need. Prints nothing
+# and returns 1 when the account is not a minor.
+minor_notice() {
+    local info type rest age who
+    info="$(family_minor 2>/dev/null || true)"
+    [[ -n "$info" ]] || return 1
+    type="$(printf '%s' "${info%%|*}" | tr '[:upper:]' '[:lower:]')"
+    rest="${info#*|}"
+    age="${rest%%|*}"
+    who="${rest#*|}"
+    echo
+    dim   "  [..] Apple Account: $type account${who:+, $who}${age:+, age $age}, managed by a parent"
+    plain "       Sign Out stays grey here whatever MSTR disables: Apple decides"
+    plain "       that in the cloud for a child/teen account. Only the family"
+    plain "       organizer can change it -- Family Sharing -> this account ->"
+    plain "       Screen Time -> Turn Off Screen Time -- or remove this Mac from"
+    plain "       the account at appleid.apple.com."
+    return 0
+}
+
 if [[ "$debug" -eq 1 ]]; then
     PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
     set -x
@@ -368,27 +388,20 @@ if [[ "$check_only" -eq 1 ]]; then
         dim   "  [..] daemon: not loaded"
     fi
 
-    # Not a failure and not fixable here: a minor account stays unable to sign
-    # out because Apple decides that, so point at the organizer instead.
-    minor="$(family_minor 2>/dev/null || true)"
-    if [[ -n "$minor" ]]; then
-        minor_type="$(printf '%s' "${minor%%|*}" | tr '[:upper:]' '[:lower:]')"
-        minor_rest="${minor#*|}"
-        minor_age="${minor_rest%%|*}"
-        minor_who="${minor_rest#*|}"
-        echo
-        dim   "  [..] Apple Account: $minor_type account${minor_who:+, $minor_who}${minor_age:+, age $minor_age}, managed by a parent"
-        plain "       Sign Out stays grey here whatever MSTR disables: Apple decides"
-        plain "       that in the cloud for a child/teen account. Only the family"
-        plain "       organizer can change it -- Family Sharing -> this account ->"
-        plain "       Screen Time -> Turn Off Screen Time -- or remove this Mac from"
-        plain "       the account at appleid.apple.com."
-    fi
+    # A minor account stays unable to sign out because Apple decides that, so
+    # point at the organizer -- and option 4 is not something to run at all.
+    minor=0
+    minor_notice && minor=1 || true
 
     echo
     if [[ "$result" -eq 2 ]]; then
         red "Not applicable yet: fix the [!!] lines above, then run: sudo bash $0"
         echo "(exit 2)"
+    elif [[ "$minor" -eq 1 && "$scope" == "signout" ]]; then
+        red "Not applicable on this account: option 4 cannot move Sign Out, so it"
+        red "is not offered here. Option 5 still removes the restriction carriers."
+        echo "(exit 2)"
+        result=2
     elif [[ "$patched" -eq 1 && "$files_ok" -eq 1 && "$daemon_ok" -eq 1 ]]; then
         green "Already applied -- nothing to do."
         echo "(exit 0)"
@@ -458,6 +471,20 @@ dim  "  [..] macOS $os_version ($(uname -m))"
 
 # Ask before anything is installed or patched.
 resolve_scope 1
+
+# Sign Out is Apple's call for a child/teen account: turning off Family Circle
+# cannot move that button, so option 4 would only switch off family features
+# that still work. Refuse it before the warning, so nothing is offered or done.
+if [[ "$scope" == "signout" ]] && minor_notice; then
+    echo
+    red "Option 4 cannot work on this Apple Account -- nothing was changed."
+    dim "Sign Out is refused by Apple for a minor account; only the organizer can"
+    dim "change that. Option 5 still removes Screen Time, Family Controls and the"
+    dim "other carriers, which do affect this Mac."
+    echo "(exit 2)"
+    exit 2
+fi
+
 acknowledge
 dim "  [..] scope: $(scope_label)"
 

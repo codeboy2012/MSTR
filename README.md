@@ -196,6 +196,12 @@ It removes the **local** reason the button is grey. If this is a parent-managed
 child/teen account, Apple still refuses the sign-out and only the organizer can
 change that — see the note at the top of this file.
 
+On such an account MSTR **refuses option 4** instead of running it (and `--check`
+reports it as not applicable, exit `2`): turning off Family Circle cannot move
+that button, so it would only switch off family features that still work. Option
+5 is still available — the Screen Time, Family Controls and approval services it
+turns off are the ones that actually do affect this Mac.
+
 ### Everything
 
 Option 5 is the widest: everything in options 1–4 **plus** the three
