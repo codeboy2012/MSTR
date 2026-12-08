@@ -4,6 +4,29 @@ Tags match `install.sh --version` (installer version and commit). `install.sh --
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible.
 
+## v1.8.2 — 2026-12-08
+
+### Changed
+
+- The profile is removable by default: `PayloadRemovalDisallowed` is false, so
+  Settings > General > VPN & Device Management > Remove Profile puts Screen Time
+  back, on any device, supervised or not. `mstr ios --lock` writes a profile
+  Settings will not remove; taking that off means Apple Configurator from the
+  Mac that holds the supervision identity, or an erase plus a restore from a
+  backup. `install.sh --ios` passes `--lock`/`--removable` through.
+- The instructions say what success looks like — *Screen Time has been
+  restricted.* in Settings, with the pane inert — instead of claiming the pane
+  disappears.
+
+### Notes
+
+- Screen Time history does not survive being switched off, and that is Apple's
+  behaviour, not the profile's: disabling it is the same path as Settings >
+  Turn Off App & Website Activity, which deletes the stored record. Removing
+  the profile switches Screen Time back on with an empty slate, so nothing MSTR
+  writes can both turn Screen Time off and keep its history. To keep the
+  history, leave Screen Time on and turn the limits off instead.
+
 ## v1.8.1 — 2026-12-08
 
 ### Fixed

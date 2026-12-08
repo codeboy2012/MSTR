@@ -286,24 +286,30 @@ bash install.sh --ios     # same thing straight from the clone
 
 The profile holds Apple's Restrictions payload with
 `allowEnablingRestrictions = false`: on iOS 12 and later that turns Screen Time
-off and greys out **Enable Screen Time** in Settings.
+off and greys out **Enable Screen Time** in Settings. The pane stays, inert —
+it reads *Screen Time has been restricted.* — so that line is the confirmation
+that the profile took effect.
 
 > **It only bites on a supervised iPhone or iPad.** Apple treats that key as a
 > supervised-only restriction, so on an unsupervised device the profile installs
 > and is simply not applied — Settings → General → VPN & Device Management shows
 > it, Screen Time keeps running.
 
-There are two ways to supervise a device, and only one of them erases it:
+**Supervise it with [Cowabunga Lite](https://github.com/leminlimez/CowabungaLite)**
+(its releases are [here](https://github.com/leminlimez/CowabungaLite/releases/latest)).
+It manages the device through partial backup restores, so supervision, setup
+skipping or theming all happen without wiping it, and nothing has to be
+installed or set up on the Mac: download the release, open the app, plug the
+phone in.
 
-- **Apple Configurator → Prepare** (or a school/business manager) erases the
-  device and sets it up again as supervised. Back it up first.
-- **A partial backup restore** supervises without erasing. It writes
-  `CloudConfigurationDetails.plist` (`IsSupervised`, `OrganizationName`) into
-  the device's backup domain and restores it with `mobilebackup2 --system
-  --settings`. That is what Cowabunga Lite's **Enable Supervision** does, under
-  the machine's own name, and it keeps the data. It can upset configuration
-  profiles, as Cowabunga's own warning says, and it is not an Apple-supported
-  operation.
+1. Unlock the iPhone or iPad and tap **Trust** when the Mac asks.
+2. Pick the device in Cowabunga Lite's sidebar, then open **Setup Options**.
+3. Tick **Enable Supervision** and **Skip Setup**. Leave the organization name
+   alone — it is the Mac's own name.
+4. **Apply**, wait for the phone to restore and reboot, and keep its data.
+
+If the phone ever shows *iPhone Partially Set Up*, tap **Continue with Partial
+Setup** — never the erase button.
 
 > **Skip Setup has to be on too.** Enabling supervision writes
 > `CloudConfigurationDetails.plist`, which makes iOS look for the remote
@@ -326,10 +332,45 @@ Time passcode, set on the device itself, is the only lock.
 
 Install it by AirDropping the file to the device (unlocked), then **Settings →
 General → VPN & Device Management → MSTR — Screen Time off → Install**. One
-profile per device; the same file works for each. To undo, remove the profile in
-that same pane — the uninstaller removes MSTR from this Mac and cannot reach
-another device. `mstr ios --print` puts the profile on stdout if you would
-rather host or sign it yourself.
+profile per device; the same file works for each.
+
+**The profile is removable by default** (`PayloadRemovalDisallowed` is false):
+Settings → General → VPN & Device Management → **Remove Profile** puts Screen
+Time back, on any device, supervised or not. Only a lock blocks that;
+supervision by itself never does. `mstr ios --lock` writes the other kind, one
+Settings will not remove — taking that off means Apple Configurator from the Mac
+that holds the supervision identity, or an erase plus a restore from backup —
+and it is worth doing only once the device is supervised.
+
+**The history does not come back with Screen Time.** Switching Screen Time off
+is Apple's delete path: the restriction disables it exactly like *Turn Off App &
+Website Activity*, and iOS clears the stored usage record when it does. Removing
+the profile turns Screen Time on again, but the old report is gone — that wipe
+happened when Screen Time was switched off, not when the profile was removed. No
+profile can keep the history while Screen Time is off, because the wipe is part
+of turning it off. If the history matters more than the limits, leave Screen
+Time on and turn the limits themselves off (App Limits, Downtime, the Screen
+Time passcode) from Settings or the family organizer's device.
+
+### If a parent manages this account
+
+On an Apple Account that is not managed, supervision and this profile stay put.
+On a **child/teen account in a Family group**, the organizer's Screen Time
+settings live in iCloud: iOS re-applies them a couple of minutes after they are
+changed locally, so the profile comes off and the limits come back. That is the
+same cloud enforcement described in [Sign Out and the
+cloud](#sign-out-and-the-cloud) — only the organizer turning Screen Time off for
+that member (Family Sharing → member → Screen Time → Turn Off Screen Time), or
+removing the device from the account, changes it for good.
+
+### If iOS says the Screen Time passcode is wrong
+
+After removing the profile, iOS can refuse the passcode you know is right. Clear
+it on the device: **Settings → Screen Time → Change Screen Time Passcode → Turn
+Off Screen Time Passcode**. Setting a new one afterwards works normally.
+
+`mstr ios --print` puts the profile on stdout if you would rather host or sign it
+yourself.
 
 ## Managed Macs, and other accounts
 

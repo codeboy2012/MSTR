@@ -51,6 +51,8 @@
 #              this Mac: the file is for another device.
 #   --out=FILE where --ios writes the profile
 #              (default: ~/Desktop/MSTR-iPhone-iPad.mobileconfig).
+#   --lock     with --ios: the profile cannot be removed on the device (the
+#              default). --removable writes one Settings can remove.
 #   --ui       build this Mac's status page into ~/Library/Caches/MSTR and open
 #              it. Read-only, no root needed, changes nothing.
 #   --check    read-only readiness report, no changes. Exit 0 = already
@@ -70,7 +72,7 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-VERSION="1.8.1"
+VERSION="1.8.2"
 # safe.directory only for this one path: as root, git otherwise refuses a
 # user-owned repo with "dubious ownership" and the stamp would read "unknown".
 COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -114,6 +116,7 @@ ref=""
 mode_request=""
 ios_profile=0
 ios_out=""
+ios_lock=""
 for arg in "$@"; do
     case "$arg" in
         --debug)   debug=1 ;;
@@ -126,6 +129,8 @@ for arg in "$@"; do
         --ios)     ios_profile=1 ;;
         --print)   ios_out=print ;;
         --out=*)   ios_out=${arg#--out=} ;;
+        --lock)    ios_lock=--lock ;;
+        --removable) ios_lock=--removable ;;
         --global)  mode_request=global ;;
         --per-user) mode_request=user ;;
         --allow-managed) allow_managed=1 ;;
@@ -468,7 +473,7 @@ if [[ "$ios_profile" -eq 1 ]]; then
         "")    ;;
         *)     ios_arg="--out=$ios_out" ;;
     esac
-    bash "$SRC_DIR/lib/mstr-ios.sh" $ios_arg
+    bash "$SRC_DIR/lib/mstr-ios.sh" $ios_arg $ios_lock
     exit $?
 fi
 

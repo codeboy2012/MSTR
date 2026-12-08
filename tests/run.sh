@@ -242,7 +242,15 @@ grep -A1 '<key>allowEnablingRestrictions</key>' "$out" | grep -q '<false/>' \
     && ok "allowEnablingRestrictions is false (Screen Time off)" \
     || bad "allowEnablingRestrictions is not false"
 grep -A1 '<key>PayloadRemovalDisallowed</key>' "$out" | grep -q '<false/>' \
-    && ok "the profile stays removable" || bad "the profile cannot be removed"
+    && ok "the profile is removable by default" \
+    || bad "the profile is locked by default"
+bash lib/mstr-ios.sh --lock --out="$TMP/ios-locked.mobileconfig" >"$TMP/ios-lock.out" 2>&1
+grep -A1 '<key>PayloadRemovalDisallowed</key>' "$TMP/ios-locked.mobileconfig" | grep -q '<true/>' \
+    && ok "--lock writes a profile Settings will not remove" \
+    || bad "--lock did not set PayloadRemovalDisallowed"
+grep -q 'Apple Configurator' "$TMP/ios-lock.out" \
+    && ok "it says how a locked profile comes off" \
+    || bad "locked-profile removal instructions missing"
 [[ "$(stat -f '%Lp' "$out")" == 644 ]] && ok "the profile is world-readable" \
     || bad "the profile has the wrong mode"
 grep -qi 'supervised' "$TMP/ios.out" && ok "it says supervision is required" \

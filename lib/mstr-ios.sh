@@ -11,11 +11,18 @@
 # off and greys out "Enable Screen Time" in Settings. Apple enforces that key
 # only on a supervised device, so the profile says so when it is written.
 #
-# Usage: mstr-ios.sh [--out=FILE] [--print]
+# Usage: mstr-ios.sh [--out=FILE] [--print] [--lock|--removable]
 #   --out=FILE  where to write the profile
 #               (default: ~/Desktop/MSTR-iPhone-iPad.mobileconfig)
 #   --print     write the profile to stdout instead, for piping or hosting.
 #               Nothing else is printed on stdout, only the caveat on stderr.
+#   --lock      write the profile so it cannot be removed on the device:
+#               Settings has no Remove Profile for it. Taking it off then means
+#               Apple Configurator from the Mac that holds the supervision
+#               identity, or erasing the device.
+#   --removable write a profile Settings will let anyone remove. This is the
+#               default: the profile is a switch, not a cage, and removing it
+#               puts Screen Time back the way it was.
 #
 # Read-only for this Mac: it creates one file and changes nothing else.
 # Exit: 0 = written, 1 = could not write.
@@ -24,13 +31,16 @@ set -uo pipefail
 
 out=""
 print_only=0
+lock=0
 for arg in "$@"; do
     case "$arg" in
         --out=*) out=${arg#--out=} ;;
         --print) print_only=1 ;;
+        --lock)  lock=1 ;;
+        --removable) lock=0 ;;
         *)
             echo "mstr-ios: unknown option '$arg'" >&2
-            echo "usage: mstr-ios.sh [--out=FILE] [--print]" >&2
+            echo "usage: mstr-ios.sh [--out=FILE] [--print] [--lock|--removable]" >&2
             exit 1
             ;;
     esac
@@ -58,6 +68,8 @@ make_uuid() {
 # generated copy replaces the old one on the device instead of sitting next to
 # it, because the PayloadIdentifier is the same.
 profile() {
+    local removal="false"
+    [[ "$lock" -eq 1 ]] && removal="true"
     cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -91,7 +103,7 @@ profile() {
 	<key>PayloadOrganization</key>
 	<string>MSTR</string>
 	<key>PayloadRemovalDisallowed</key>
-	<false/>
+	<$removal/>
 	<key>PayloadScope</key>
 	<string>System</string>
 	<key>PayloadType</key>
@@ -110,16 +122,23 @@ caveat() {
     plain "  Apple applies this restriction only to a supervised iPhone or iPad."
     plain "  On an unsupervised one the profile installs and does nothing: Settings"
     plain "  > General > VPN & Device Management shows it, Screen Time stays on."
+    if [[ "$lock" -eq 1 ]]; then
+        plain "  Install this locked profile only once the device is supervised: on an"
+        plain "  unsupervised one it does nothing and erasing would be the only way to"
+        plain "  get rid of it."
+    fi
     echo
-    plain "  To supervise without erasing, use a partial backup restore -- Cowabunga"
-    plain "  Lite's Enable Supervision, with this Mac's name, or a school/company"
-    plain "  manager. Turn on Skip Setup as well: supervision alone makes iOS look for"
-    plain "  the remote MDM enrolment a hand-supervised device does not have, and setup"
+    plain "  To supervise it without erasing anything, use Cowabunga Lite --"
+    plain "  github.com/leminlimez/CowabungaLite. Nothing to set up on this Mac: open"
+    plain "  it, plug the phone in, Setup Options > Enable Supervision and Skip Setup >"
+    plain "  Apply. Turn on Skip Setup as well: supervision alone makes iOS look for the"
+    plain "  remote MDM enrolment a hand-supervised device does not have, and setup"
     plain "  fails with \"unsupported_url\". Skip Setup marks setup finished, so that"
     plain "  request is never made."
     echo
-    plain "  Apple Configurator's Prepare also supervises, but it erases the device"
-    plain "  first, so back it up before you start."
+    plain "  On a child/teen account a parent manages, their Screen Time settings come"
+    plain "  back from iCloud within minutes, profile or not: only the organizer can"
+    plain "  turn it off for that member."
 }
 
 if [[ "$print_only" -eq 1 ]]; then
@@ -159,8 +178,22 @@ plain "    1. AirDrop it to the device (unlocked, AirDrop set to Contacts Only"
 plain "       or Everyone). Mail or Files works too."
 plain "    2. On the device: Settings > General > VPN & Device Management >"
 plain "       MSTR -- Screen Time off > Install."
-plain "    3. Settings > Screen Time is gone, and Enable Screen Time is greyed out."
+plain "    3. Settings > Screen Time says \"Screen Time has been restricted.\", and"
+plain "       Enable Screen Time is greyed out."
 echo
-plain "  To put Screen Time back: same pane on the device > Remove Profile."
-dim   "  (A supervised device that a school or employer manages may refuse both.)"
+if [[ "$lock" -eq 1 ]]; then
+    plain "  This profile cannot be removed on the device: Settings has no Remove"
+    plain "  Profile for it, so Screen Time cannot just be switched back on. To put it"
+    plain "  back, remove it with Apple Configurator from the Mac that supervised the"
+    plain "  device (when that Mac holds the supervision identity), or erase the device"
+    plain "  and restore from a backup. The flag itself never touches data."
+    dim   "  Want one Settings can remove? Run again with --removable."
+else
+    plain "  To put Screen Time back: same pane on the device > Remove Profile."
+    dim   "  That works on any device, supervised or not: only a locked profile"
+    dim   "  blocks removal in Settings, and this one is not locked."
+    plain "  The old history does not come back with it: switching Screen Time off is"
+    plain "  the same path as Turn Off App & Website Activity, which clears the record."
+    plain "  Removing the profile starts Screen Time again from zero."
+fi
 caveat
