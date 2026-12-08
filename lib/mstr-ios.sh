@@ -113,10 +113,10 @@ caveat() {
     echo
     plain "  To supervise without erasing, use a partial backup restore -- Cowabunga"
     plain "  Lite's Enable Supervision, with this Mac's name, or a school/company"
-    plain "  manager. Turn on SUPERVISION ONLY: leave Skip Setup off. Supervision"
-    plain "  with the setup skipped and no real MDM enrolment leaves iOS waiting for"
-    plain "  an enrolment it cannot reach, fails with \"unsupported_url\", and the"
-    plain "  phone does not get past setup. Let the setup screen run instead."
+    plain "  manager. Turn on Skip Setup as well: supervision alone makes iOS look for"
+    plain "  the remote MDM enrolment a hand-supervised device does not have, and setup"
+    plain "  fails with \"unsupported_url\". Skip Setup marks setup finished, so that"
+    plain "  request is never made."
     echo
     plain "  Apple Configurator's Prepare also supervises, but it erases the device"
     plain "  first, so back it up before you start."

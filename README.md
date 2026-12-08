@@ -305,20 +305,22 @@ There are two ways to supervise a device, and only one of them erases it:
   profiles, as Cowabunga's own warning says, and it is not an Apple-supported
   operation.
 
-> **Leave Skip Setup off.** Cowabunga's *Skip Setup* also writes
-> `ManagedPreferencesDomain/mobile/com.apple.purplebuddy.plist`
-> (`SetupDone`, `SetupFinishedAllSteps`). With supervision on but no real
-> MDM/DEP enrolment, that pair leaves iOS expecting a remote enrolment it
-> cannot reach: setup fails with `unsupported_url` and the phone does not get
-> past it — the remote-MDM brick. Enable supervision only and let the setup
-> screen run. If it has already happened, the device needs an erase/restore;
-> no profile undoes it.
+> **Skip Setup has to be on too.** Enabling supervision writes
+> `CloudConfigurationDetails.plist`, which makes iOS look for the remote
+> MDM/DEP enrolment a hand-supervised device does not have; if setup then
+> runs, it fails with `unsupported_url` and the phone does not get past it —
+> the remote-MDM brick. Cowabunga's *Skip Setup* is what prevents that: it also
+> writes `ManagedPreferencesDomain/mobile/com.apple.purplebuddy.plist`
+> (`SetupDone`, `SetupFinishedAllSteps`), so iOS treats setup as finished and
+> never makes the request. Turn **Enable Supervision and Skip Setup on
+> together**. A device already stuck there needs an erase/restore; no profile
+> undoes it.
 
 MSTR writes the profile only: it does not perform that restore, because it would
 need a device library (`libimobiledevice`'s `idevicebackup2`) that a stock Mac
 does not have, and a home-made backup can leave a phone on the "partially set
-up" screen. So the order is: **Enable Supervision** in Cowabunga Lite with
-**Skip Setup off**, finish the setup screen, then install this profile. No
+up" screen. So the order is: **Enable Supervision and Skip Setup** in
+Cowabunga Lite, let it restore and reboot, then install this profile. No
 profile switches Screen Time off on an unsupervised device; there the Screen
 Time passcode, set on the device itself, is the only lock.
 

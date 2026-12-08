@@ -4,6 +4,21 @@ Tags match `install.sh --version` (installer version and commit). `install.sh --
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible.
 
+## v1.8.1 — 2026-12-08
+
+### Fixed
+
+- The Skip Setup instruction was backwards. Enable Supervision *and* Skip Setup
+  together: supervision alone writes `CloudConfigurationDetails.plist`, iOS
+  then looks for the MDM/DEP enrolment a hand-supervised device does not have,
+  and setup fails with `unsupported_url` and does not get past it. Skip Setup
+  writes `ManagedPreferencesDomain/mobile/com.apple.purplebuddy.plist`
+  (`SetupDone`, `SetupFinishedAllSteps`), so setup is treated as finished and
+  that request is never made.
+- Corrected in the README section, in the text `mstr ios` prints, and in the
+  v1.8.0 note below, which had said to leave Skip Setup off. The v1.8.0 commit
+  and tag still carry the old wording; this release is the one to follow.
+
 ## v1.8.0 — 2026-12-08
 
 ### Added
@@ -31,11 +46,13 @@ known-good release stays reproducible.
   libimobiledevice's `idevicebackup2`, which a stock Mac does not have. The
   README says which tool to use for which, instead of implying a wipe is the
   only option.
-- Enable supervision only, with Skip Setup **off**. Skip Setup also writes
-  `com.apple.purplebuddy.plist`, and supervision without a real MDM/DEP
-  enrolment then fails with `unsupported_url` on the remote-management screen:
-  the phone does not get past setup until it is erased. Both the README and the
-  `mstr ios` output say this next to the profile instructions.
+- Supervision needs Skip Setup **on** as well. Enabling supervision alone
+  writes `CloudConfigurationDetails.plist`, and iOS then looks for the remote
+  MDM/DEP enrolment a hand-supervised device does not have: setup fails with
+  `unsupported_url` and the phone does not get past it. Cowabunga's Skip Setup
+  writes `com.apple.purplebuddy.plist` (`SetupDone`,
+  `SetupFinishedAllSteps`), marking setup finished so that request is never
+  made. The README and the `mstr ios` output say both switches go on together.
 - The profile stays removable (`PayloadRemovalDisallowed` is false): putting
   Screen Time back is Settings > General > VPN & Device Management > Remove
   Profile on the device.
