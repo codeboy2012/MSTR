@@ -9,8 +9,12 @@
 # deleting the `Disabled` key the installer added, reseals the boot snapshot and
 # then removes the daemon and the installed files. Everything is one run.
 #
-# It never reboots your Mac: re-enabling only takes effect on the next boot, and
-# it says so rather than restarting for you.
+# If MSTR was installed in per-account mode it reads that from the saved state
+# and only re-enables that account's launchd overrides: no System-volume write,
+# no snapshot and no reboot.
+#
+# It never reboots your Mac: system-wide re-enabling only takes effect on the
+# next boot, and it says so rather than restarting for you.
 #
 # --dry-run needs no root and changes nothing: it prints which jobs the recorded
 # original state will bring back, which ones MSTR will leave alone, and which
@@ -41,6 +45,12 @@ JOBS_FILE="$PREFS/com.disable-screentime.jobs"
 STATE_FILE="$PREFS/com.disable-screentime.state"
 ORIG_FILE="$PREFS/com.disable-screentime.orig"
 PAUSE_FILE="$PREFS/com.disable-screentime.pause"
+MODE_FILE="$PREFS/com.disable-screentime.mode"
+UID_FILE="$PREFS/com.disable-screentime.uid"
+USER_AGENT_DEST="/Library/LaunchAgents/com.disable-screentime.user.plist"
+USER_AGENT_LABEL="com.disable-screentime.user"
+LOGIN_SCRIPT_DEST="/Library/Scripts/disable-screentime-login.sh"
+IOS_DEST="/Library/Scripts/mstr-ios.sh"
 PATCHES_DEST="/Library/Scripts/patches"
 
 red()   { printf '\033[31m%s\033[0m\n' "$1"; }
@@ -70,6 +80,26 @@ case "$scope" in
     ""|all|screentime|family|signout|everything|custom) ;;
     *) red "Invalid scope: $scope (use all, screentime, family, signout, everything or custom)"; exit 1 ;;
 esac
+
+# Which mode was installed. Per-account mode only reverses launchd overrides for
+# one uid; it never reseals anything and never touches another account.
+mode=global
+if [[ -r "$MODE_FILE" ]]; then
+    saved_mode=$(tr -d '[:space:]' < "$MODE_FILE" 2>/dev/null || true)
+    case "$saved_mode" in user|global) mode=$saved_mode ;; esac
+fi
+target_uid=""
+if [[ "$mode" == user ]]; then
+    target_uid=""
+    [[ -r "$UID_FILE" ]] && target_uid=$(tr -dc '0-9' < "$UID_FILE" 2>/dev/null || true)
+    if [[ -z "$target_uid" ]]; then
+        red "  [fail] per-account mode is recorded but no account uid is"
+        exit 1
+    fi
+fi
+mode_label() {
+    if [[ "$mode" == user ]]; then echo "per-account (uid $target_uid)"; else echo "system-wide"; fi
+}
 
 scope_label() {
     case "$scope" in
@@ -194,6 +224,7 @@ dim "MSTR uninstaller (commit $COMMIT)"
 # ---------------------------------------------------------------------------
 resolve_scope 1
 dim "  [..] scope: $(scope_label)"
+dim "  [..] mode: $(mode_label)"
 if [[ "$scope" == custom && ! -r "$JOBS_FILE" ]]; then
     red "  [fail] no manual selection is saved on this Mac ($JOBS_FILE is missing)"
     exit 1
@@ -209,7 +240,9 @@ fi
 # ---------------------------------------------------------------------------
 if [[ "$dry" -eq 1 ]]; then
     blue "==> Dry run -- nothing will be changed"
-    if ! plan=$(bash "$PATCH_SRC" --restore-plan --scope="$scope"); then
+    plan_flag=""
+    [[ "$mode" == user ]] && plan_flag="--user=$target_uid"
+    if ! plan=$(bash "$PATCH_SRC" $plan_flag --restore-plan --scope="$scope"); then
         red "  [fail] could not read the restore plan from $PATCH_SRC"
         exit 1
     fi
@@ -224,7 +257,9 @@ if [[ "$dry" -eq 1 ]]; then
     dim "  would remove:"
     found=0
     for f in "$DAEMON_DEST" "$RESUME_PLIST" "$SCRIPT_DEST" "$TUI_DEST" "$MSTR_BIN" \
-             "$SCOPE_FILE" "$JOBS_FILE" "$STATE_FILE" "$ORIG_FILE" "$PAUSE_FILE"; do
+             "$USER_AGENT_DEST" "$LOGIN_SCRIPT_DEST" "$IOS_DEST" \
+             "$SCOPE_FILE" "$JOBS_FILE" "$STATE_FILE" "$ORIG_FILE" "$PAUSE_FILE" \
+             "$MODE_FILE" "$UID_FILE"; do
         if [[ -e "$f" ]]; then
             printf '    %s\n' "$f"
             found=$((found + 1))
@@ -236,18 +271,24 @@ if [[ "$dry" -eq 1 ]]; then
     fi
     [[ "$found" -eq 0 ]] && dim "    (nothing is installed on this Mac)"
     echo
-    # --enable --check: exit 0 = nothing is off in this snapshot any more.
-    if ! bash "$PATCH_SRC" --enable --check --scope="$scope" >/dev/null 2>&1; then
-        dim "  Those jobs are still off in this running snapshot, so a real run"
-        dim "  re-enables them on the System volume, reseals a snapshot and asks"
-        dim "  for one reboot."
-    elif grep -q '^pending=1' "$STATE_FILE" 2>/dev/null; then
-        dim "  This running snapshot is clean, but an earlier change is still waiting"
-        dim "  for its reboot. A real run checks the System volume first and may ask"
-        dim "  for one more."
+    if [[ "$mode" == user ]]; then
+        dim "  Per-account mode: a real run only re-enables this account's services."
+        dim "  No System volume write, no snapshot, no reboot; other accounts were"
+        dim "  never affected."
     else
-        dim "  They are already on in this running snapshot and nothing is pending,"
-        dim "  so a real run needs no reboot."
+        # --enable --check: exit 0 = nothing is off in this snapshot any more.
+        if ! bash "$PATCH_SRC" --global --enable --check --scope="$scope" >/dev/null 2>&1; then
+            dim "  Those jobs are still off in this running snapshot, so a real run"
+            dim "  re-enables them on the System volume, reseals a snapshot and asks"
+            dim "  for one reboot."
+        elif grep -q '^pending=1' "$STATE_FILE" 2>/dev/null; then
+            dim "  This running snapshot is clean, but an earlier change is still waiting"
+            dim "  for its reboot. A real run checks the System volume first and may ask"
+            dim "  for one more."
+        else
+            dim "  They are already on in this running snapshot and nothing is pending,"
+            dim "  so a real run needs no reboot."
+        fi
     fi
     echo
     dim "Nothing was changed. Drop --dry-run to do it."
@@ -257,27 +298,36 @@ fi
 # ---------------------------------------------------------------------------
 # 3. Re-enable those jobs (this is what needs the reboot)
 # ---------------------------------------------------------------------------
-blue "==> Re-enabling $(scope_label)"
-# --enable --check exits 0 when nothing is switched off any more, 1 when at
-# least one job still is. Test it the same way the patch library documents, so
-# the note and the reboot warning match what the run actually does.
-if bash "$PATCH_SRC" --enable --check --scope="$scope" >/dev/null 2>&1; then
-    still_off=0
+blue "==> Re-enabling $(scope_label) ($(mode_label))"
+if [[ "$mode" == user ]]; then
+    if ! bash "$PATCH_SRC" --user="$target_uid" --enable --scope="$scope"; then
+        red "  [fail] could not re-enable this account's services -- nothing was removed"
+        exit 1
+    fi
+    launchctl bootout "gui/$target_uid/$USER_AGENT_LABEL" >/dev/null 2>&1 || true
+    reboot=0
 else
-    still_off=1
-    blue "  [..] jobs are still off in this snapshot; resealing one with them enabled"
-fi
+    # --enable --check exits 0 when nothing is switched off any more, 1 when at
+    # least one job still is. Test it the same way the patch library documents, so
+    # the note and the reboot warning match what the run actually does.
+    if bash "$PATCH_SRC" --global --enable --check --scope="$scope" >/dev/null 2>&1; then
+        still_off=0
+    else
+        still_off=1
+        blue "  [..] jobs are still off in this snapshot; resealing one with them enabled"
+    fi
 
-if ! bash "$PATCH_SRC" --enable --scope="$scope"; then
-    red "  [fail] could not re-enable the jobs -- nothing was removed, so the daemon is still in place"
-    exit 1
-fi
+    if ! bash "$PATCH_SRC" --global --enable --scope="$scope"; then
+        red "  [fail] could not re-enable the jobs -- nothing was removed, so the daemon is still in place"
+        exit 1
+    fi
 
-# The library writes pending=1 when it sealed a new boot snapshot, and 0 when
-# the running snapshot already matched. That file is the actual answer to "does
-# this need a reboot?", so read it before it gets removed below.
-reboot=0
-grep -q '^pending=1' "$STATE_FILE" 2>/dev/null && reboot=1
+    # The library writes pending=1 when it sealed a new boot snapshot, and 0 when
+    # the running snapshot already matched. That file is the actual answer to "does
+    # this need a reboot?", so read it before it gets removed below.
+    reboot=0
+    grep -q '^pending=1' "$STATE_FILE" 2>/dev/null && reboot=1
+fi
 
 # ---------------------------------------------------------------------------
 # 4. Remove the daemon and the installed files
@@ -285,16 +335,28 @@ grep -q '^pending=1' "$STATE_FILE" 2>/dev/null && reboot=1
 blue "==> Removing daemon and installed files"
 launchctl bootout "system/$DAEMON_LABEL" >/dev/null 2>&1 || true
 launchctl bootout "system/$RESUME_LABEL" >/dev/null 2>&1 || true
+launchctl bootout "gui/$target_uid/$USER_AGENT_LABEL" >/dev/null 2>&1 || true
+dscl . -list /Users UniqueID 2>/dev/null \
+    | awk '$2 >= 501 && $2 < 65534 { print $2 }' \
+    | while read -r other_uid; do
+        launchctl bootout "gui/$other_uid/$USER_AGENT_LABEL" >/dev/null 2>&1 || true
+    done
 rm -f "$DAEMON_DEST" "$RESUME_PLIST" "$SCRIPT_DEST" "$TUI_DEST" "$MSTR_BIN"
+rm -f "$USER_AGENT_DEST" "$LOGIN_SCRIPT_DEST" "$IOS_DEST"
 rm -f "$SCOPE_FILE" "$JOBS_FILE" "$STATE_FILE" "$ORIG_FILE" "$PAUSE_FILE"
+rm -f "$MODE_FILE" "$UID_FILE"
 rm -rf "$PATCHES_DEST"
-green "  [ok] $DAEMON_LABEL unloaded; installed files, mstr command and state removed"
+green "  [ok] installed files, mstr command and state removed"
 
 # ---------------------------------------------------------------------------
 # 5. Report
 # ---------------------------------------------------------------------------
 echo
-if [[ "$reboot" -eq 1 ]]; then
+if [[ "$mode" == user ]]; then
+    green "Done. This account's Screen Time services are back on; no reboot needed."
+    echo
+    dim "Other accounts were never affected by per-account mode."
+elif [[ "$reboot" -eq 1 ]]; then
     echo "  >>>>>>>>>>>>>>>>>>>>>  REBOOT REQUIRED  <<<<<<<<<<<<<<<<<<<<<"
     echo "  The re-enabled jobs start on the next boot. Until you restart, the"
     echo "  old snapshot is still running and they stay off. MSTR will not"
@@ -313,3 +375,6 @@ dim "To restore your security posture, in Recovery:"
 dim "  csrutil enable"
 dim "  csrutil authenticated-root enable"
 dim "and turn FileVault back on afterwards."
+echo
+dim "A profile MSTR wrote for an iPhone or iPad is untouched by this: remove it"
+dim "on the device (Settings > General > VPN & Device Management)."

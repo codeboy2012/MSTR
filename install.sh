@@ -4,6 +4,7 @@
 #
 #     sudo bash install.sh [--debug] [--check] [--version] [--no-pull]
 #                          [--scope=...] [--manual] [--jobs=...] [--list] [--ui]
+#                          [--global|--per-user] [--ios] [--out=FILE]
 #
 # Does everything it can in one run: checks the two macOS prerequisites,
 # installs or refreshes the patch script and the boot daemon, applies the patch
@@ -19,6 +20,14 @@
 # Everything, or Manual (one service at a time) -- and saves the answer, plus a
 # manual selection, so the boot daemon re-applies the same choice after updates.
 # Later runs reuse the saved choice instead of asking again.
+#
+# With two or more real local accounts (Guest excluded) the default is
+# per-account mode: the per-session services are disabled only for the account
+# that ran this, through launchd's gui/<uid> overrides. No System-volume write,
+# no snapshot, no reboot, and other accounts keep Screen Time. The two shared
+# system daemons cannot be per-account and stay running. --global forces the
+# sealed system-wide patch even with several accounts; --per-user forces
+# per-account mode on a single-account Mac.
 #
 # Before doing anything it pulls the newest commit and restarts itself on that
 # code, so a clone that is behind never installs an older version than the one on
@@ -37,6 +46,11 @@
 #              refuses: a school/employer owns that policy, not this account.
 #   --list     print every service MSTR can touch (kind, label, scopes, name)
 #              and exit. Read-only, no root needed.
+#   --ios      write the iPhone/iPad configuration profile that switches Screen
+#              Time off there (or with --print, print it). No root, no changes to
+#              this Mac: the file is for another device.
+#   --out=FILE where --ios writes the profile
+#              (default: ~/Desktop/MSTR-iPhone-iPad.mobileconfig).
 #   --ui       build this Mac's status page into ~/Library/Caches/MSTR and open
 #              it. Read-only, no root needed, changes nothing.
 #   --check    read-only readiness report, no changes. Exit 0 = already
@@ -56,7 +70,7 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-VERSION="1.6.0"
+VERSION="1.8.0"
 # safe.directory only for this one path: as root, git otherwise refuses a
 # user-owned repo with "dubious ownership" and the stamp would read "unknown".
 COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -66,10 +80,16 @@ DAEMON_DEST="/Library/LaunchDaemons/com.disable-screentime.plist"
 DAEMON_LABEL="com.disable-screentime"
 TUI_DEST="/Library/Scripts/mstr-tui.sh"
 MSTR_BIN="/usr/local/bin/mstr"
+USER_AGENT_DEST="/Library/LaunchAgents/com.disable-screentime.user.plist"
+USER_AGENT_LABEL="com.disable-screentime.user"
+LOGIN_SCRIPT_DEST="/Library/Scripts/disable-screentime-login.sh"
+IOS_DEST="/Library/Scripts/mstr-ios.sh"
 PREFS="${MSTR_PREFS:-/Library/Preferences}"
 SCOPE_FILE="$PREFS/com.disable-screentime.scope"
 JOBS_FILE="$PREFS/com.disable-screentime.jobs"
 STATE_FILE="$PREFS/com.disable-screentime.state"
+MODE_FILE="$PREFS/com.disable-screentime.mode"
+UID_FILE="$PREFS/com.disable-screentime.uid"
 PATCHES_DEST="/Library/Scripts/patches"
 
 red()   { printf '\033[31m%s\033[0m\n' "$1"; }
@@ -91,6 +111,9 @@ scope=""
 manual_jobs=""
 allow_managed=0
 ref=""
+mode_request=""
+ios_profile=0
+ios_out=""
 for arg in "$@"; do
     case "$arg" in
         --debug)   debug=1 ;;
@@ -100,6 +123,11 @@ for arg in "$@"; do
         --ui)      ui=1 ;;
         --list)    list=1 ;;
         --manual)  scope=custom ;;
+        --ios)     ios_profile=1 ;;
+        --print)   ios_out=print ;;
+        --out=*)   ios_out=${arg#--out=} ;;
+        --global)  mode_request=global ;;
+        --per-user) mode_request=user ;;
         --allow-managed) allow_managed=1 ;;
         --ref=*)   ref=${arg#--ref=} ;;
         --scope=*) scope=${arg#--scope=} ;;
@@ -108,6 +136,7 @@ for arg in "$@"; do
             red "Unknown option: $arg"
             echo "usage: sudo bash $0 [--debug] [--check] [--version] [--no-pull] [--ui] [--list] [--manual]"
             echo "       [--scope=all|screentime|family|signout|everything|custom] [--jobs=label,label]"
+            echo "       [--global|--per-user] [--ios [--out=FILE|--print]]"
             exit 1
             ;;
     esac
@@ -309,6 +338,14 @@ acknowledge() {
     fi
 }
 
+mode_label() {
+    if [[ "$mode" == user ]]; then
+        echo "per-account ($me only)"
+    else
+        echo "system-wide (every account)"
+    fi
+}
+
 scope_label() {
     case "$scope" in
         all)        echo "Screen Time + Family Controls" ;;
@@ -362,8 +399,27 @@ other_users() {
                 print $1
             }'
 }
+# Every real interactive account. Guest is UID 201 and system accounts start
+# with _, so neither is counted. Two or more means one person's install should
+# not take Screen Time from the others.
+real_users() {
+    dscl . -list /Users UniqueID 2>/dev/null \
+        | awk '$2 >= 501 && $2 < 65534 && $1 !~ /^_/ && $1 != "Guest" { print $1 }'
+}
+uid_for() { id -u "$1" 2>/dev/null || true; }
+
 multiuser_notice() {
     local others
+    if [[ "$mode" == user ]]; then
+        dim "  [..] $real_user_count account$( [[ "$real_user_count" -ne 1 ]] && echo s ) on this Mac: per-account mode"
+        if [[ "$real_user_count" -eq 1 ]]; then
+            dim "       Only $me is affected; this Mac has no other real accounts."
+        else
+            dim "       Only $me is affected; other accounts keep Screen Time."
+        fi
+        dim "       Shared system daemons stay running: they cannot be per-account."
+        return 0
+    fi
     others=$(other_users | tr '\n' ' ' | sed 's/ *$//')
     [[ -n "$others" ]] || return 1
     dim "  [..] other accounts on this Mac: $others"
@@ -401,6 +457,19 @@ if [[ "$show_version" -eq 1 ]]; then
     plain "MSTR installer $VERSION (commit $COMMIT)"
     plain "source: $SRC_DIR"
     exit 0
+fi
+
+# --ios: the profile is for an iPhone or iPad, not for this Mac, so this path
+# never pulls, never asks for root and changes nothing here.
+if [[ "$ios_profile" -eq 1 ]]; then
+    ios_arg=""
+    case "$ios_out" in
+        print) ios_arg="--print" ;;
+        "")    ;;
+        *)     ios_arg="--out=$ios_out" ;;
+    esac
+    bash "$SRC_DIR/lib/mstr-ios.sh" $ios_arg
+    exit $?
 fi
 
 # ---------------------------------------------------------------------------
@@ -485,6 +554,53 @@ enrollment="$(profiles status -type enrollment 2>/dev/null || true)"
 grep -qi 'MDM enrollment:[[:space:]]*Yes' <<<"$enrollment" && managed=1
 debug "profiles status: $(tr '\n' ';' <<<"$enrollment") | managed=$managed"
 
+# --check is a report about what is installed: honour the recorded mode there
+# rather than recomputing it from the current account count.
+if [[ -z "$mode_request" && "$check_only" -eq 1 && -r "$MODE_FILE" ]]; then
+    saved_mode=$(tr -d '[:space:]' < "$MODE_FILE" 2>/dev/null || true)
+    case "$saved_mode" in user|global) mode_request=$saved_mode ;; esac
+fi
+
+# Which account ran this, and how many real ones exist. Two or more defaults to
+# per-account mode: the sealed patch would otherwise take Screen Time from
+# people who never asked for it. --global and --per-user override the default.
+me="${SUDO_USER:-$(stat -f '%Su' /dev/console 2>/dev/null || id -un)}"
+case "$me" in ""|root|loginwindow) me="$(id -un)" ;; esac
+target_uid="$(uid_for "$me")"
+real_user_list="$(real_users | tr '\n' ' ' | sed 's/ *$//')"
+real_user_count=$(real_users | grep -c . || true)
+if [[ "$mode_request" == global ]]; then
+    mode=global
+elif [[ "$mode_request" == user ]]; then
+    mode=user
+elif [[ "$real_user_count" -ge 2 ]]; then
+    mode=user
+else
+    mode=global
+fi
+if [[ "$mode" == user && ( -z "$target_uid" || "$target_uid" -lt 501 ) ]]; then
+    red "  [fail] per-account mode needs the account that ran this, and '$me' is not one"
+    dim "         use --global to patch every account instead"
+    exit 2
+fi
+
+# The mode that was installed before this run, before anything is rewritten.
+old_mode=""
+[[ -r "$MODE_FILE" ]] && old_mode=$(tr -d '[:space:]' < "$MODE_FILE" 2>/dev/null || true)
+old_uid=""
+[[ -r "$UID_FILE" ]] && old_uid=$(tr -dc '0-9' < "$UID_FILE" 2>/dev/null || true)
+
+# Switching from the sealed patch to per-account cannot be done by this run:
+# the volume patch already affects every account until it is undone.
+if [[ "$mode" == user ]] \
+   && bash "$SRC_DIR/lib/disable-screentime.sh" --global --check --scope="$scope" >/dev/null 2>&1; then
+    red "  [fail] this Mac is already patched system-wide, so other accounts are affected"
+    dim "         Per-account mode cannot undo that. Run: sudo bash uninstall.sh"
+    dim "         reboot, then run this installer again."
+    exit 1
+fi
+debug "accounts: [$real_user_list] count=$real_user_count me=$me uid=$target_uid mode=$mode"
+
 # --list: the catalogue the patch files describe, one service per line. This is
 # also what README's table and the terminal app show.
 if [[ "$list" -eq 1 ]]; then
@@ -503,6 +619,7 @@ if [[ "$check_only" -eq 1 ]]; then
     printf 'MSTR installer %s (commit %s)\n' "$VERSION" "$COMMIT"
     echo "  macOS $os_version ($(uname -m))"
     echo "  scope: $(scope_label)"
+    echo "  mode: $(mode_label)"
     if [[ "$scope" == custom && ! -r "$JOBS_FILE" ]]; then
         echo
         red "  [!!] no manual selection is saved on this Mac"
@@ -524,16 +641,20 @@ if [[ "$check_only" -eq 1 ]]; then
         red "  [!!] SIP is still protecting the System volume"
         result=2
     fi
-    if [[ "$arv_ok" -eq 1 ]]; then
-        green "  [ok] Authenticated Root: disabled"
+    if [[ "$mode" == user ]]; then
+        dim "  [ok] Authenticated Root and FileVault: not needed (no volume write)"
     else
-        red "  [!!] Authenticated Root is still enabled"
-        result=2
-    fi
-    if [[ "$fv_off" -eq 1 ]]; then
-        green "  [ok] FileVault: off"
-    else
-        red "  [!!] FileVault: on -- Authenticated Root cannot be disabled until it is off"
+        if [[ "$arv_ok" -eq 1 ]]; then
+            green "  [ok] Authenticated Root: disabled"
+        else
+            red "  [!!] Authenticated Root is still enabled"
+            result=2
+        fi
+        if [[ "$fv_off" -eq 1 ]]; then
+            green "  [ok] FileVault: off"
+        else
+            red "  [!!] FileVault: on -- Authenticated Root cannot be disabled until it is off"
+        fi
     fi
     if [[ "$managed" -eq 1 ]]; then
         red "  [!!] this Mac is enrolled with an MDM server (school/employer policy)"
@@ -545,7 +666,15 @@ if [[ "$check_only" -eq 1 ]]; then
     multiuser_notice || true
 
     # Ask this clone's patch script; it reads the live system and changes nothing.
-    if bash "$SRC_DIR/lib/disable-screentime.sh" --check --scope="$scope" >/dev/null 2>&1; then
+    if [[ "$mode" == user ]]; then
+        if bash "$SRC_DIR/lib/disable-screentime.sh" --user="$target_uid" --check --scope="$scope" >/dev/null 2>&1; then
+            patched=1
+            green "  [ok] patch: off for $me"
+        else
+            patched=0
+            dim   "  [..] patch: still on for $me"
+        fi
+    elif bash "$SRC_DIR/lib/disable-screentime.sh" --global --check --scope="$scope" >/dev/null 2>&1; then
         patched=1
         green "  [ok] patch: applied in the running snapshot"
     else
@@ -553,7 +682,7 @@ if [[ "$check_only" -eq 1 ]]; then
         dim   "  [..] patch: not applied in the running snapshot"
     fi
 
-    if [[ -f "$STATE_FILE" ]] && grep -q '^pending=1' "$STATE_FILE" 2>/dev/null; then
+    if [[ "$mode" == global ]] && [[ -f "$STATE_FILE" ]] && grep -q '^pending=1' "$STATE_FILE" 2>/dev/null; then
         if [[ "$patched" -eq 1 ]]; then
             dim   "  [..] sealed snapshot is running now (the reboot landed)"
         else
@@ -562,22 +691,41 @@ if [[ "$check_only" -eq 1 ]]; then
         fi
     fi
 
-    if [[ -f "$SCRIPT_DEST" && -f "$DAEMON_DEST" ]] \
-       && cmp -s "$SRC_DIR/lib/disable-screentime.sh" "$SCRIPT_DEST" \
-       && cmp -s "$SRC_DIR/lib/com.disable-screentime.plist" "$DAEMON_DEST"; then
-        files_ok=1
-        green "  [ok] installed files: identical to this clone"
+    if [[ "$mode" == user ]]; then
+        if [[ -f "$SCRIPT_DEST" && -f "$LOGIN_SCRIPT_DEST" && -f "$USER_AGENT_DEST" ]] \
+           && cmp -s "$SRC_DIR/lib/disable-screentime.sh" "$SCRIPT_DEST" \
+           && cmp -s "$SRC_DIR/lib/disable-screentime-login.sh" "$LOGIN_SCRIPT_DEST" \
+           && cmp -s "$SRC_DIR/lib/com.disable-screentime.user.plist" "$USER_AGENT_DEST"; then
+            files_ok=1
+            green "  [ok] installed files: identical to this clone"
+        else
+            files_ok=0
+            dim   "  [..] installed files: missing or older than this clone"
+        fi
+        if [[ -f "$USER_AGENT_DEST" ]]; then
+            daemon_ok=1
+            green "  [ok] login agent: installed"
+        else
+            daemon_ok=0
+            dim   "  [..] login agent: not installed"
+        fi
     else
-        files_ok=0
-        dim   "  [..] installed files: missing or older than this clone"
-    fi
-
-    if launchctl print "system/$DAEMON_LABEL" >/dev/null 2>&1; then
-        daemon_ok=1
-        green "  [ok] daemon: loaded ($(launchctl print "system/$DAEMON_LABEL" 2>/dev/null | awk -F' = ' '/last exit code/{print $2; exit}'))"
-    else
-        daemon_ok=0
-        dim   "  [..] daemon: not loaded"
+        if [[ -f "$SCRIPT_DEST" && -f "$DAEMON_DEST" ]] \
+           && cmp -s "$SRC_DIR/lib/disable-screentime.sh" "$SCRIPT_DEST" \
+           && cmp -s "$SRC_DIR/lib/com.disable-screentime.plist" "$DAEMON_DEST"; then
+            files_ok=1
+            green "  [ok] installed files: identical to this clone"
+        else
+            files_ok=0
+            dim   "  [..] installed files: missing or older than this clone"
+        fi
+        if launchctl print "system/$DAEMON_LABEL" >/dev/null 2>&1; then
+            daemon_ok=1
+            green "  [ok] daemon: loaded ($(launchctl print "system/$DAEMON_LABEL" 2>/dev/null | awk -F' = ' '/last exit code/{print $2; exit}'))"
+        else
+            daemon_ok=0
+            dim   "  [..] daemon: not loaded"
+        fi
     fi
 
     # A minor account stays unable to sign out because Apple decides that, so
@@ -613,8 +761,10 @@ fi
 # ---------------------------------------------------------------------------
 if [[ "$ui" -eq 1 ]]; then
     tui_out="$(mktemp)"
+    tui_user=""
+    [[ "$mode" == user ]] && tui_user="--user=$target_uid"
     set +e
-    bash "$SRC_DIR/lib/mstr-tui.sh" --out="$tui_out" ${scope:+--scope="$scope"}
+    bash "$SRC_DIR/lib/mstr-tui.sh" --out="$tui_out" ${scope:+--scope="$scope"} $tui_user
     tui_rc=$?
     set -e
     if [[ "$tui_rc" -ne 0 ]]; then
@@ -655,15 +805,33 @@ if [[ "$os_major" -lt 11 ]]; then
     exit 1
 fi
 
-if [[ "$sip_ok" -eq 0 || "$arv_ok" -eq 0 ]]; then
-    [[ "$sip_ok" -eq 1 ]] || red "  [fail] SIP is still protecting the System volume."
-    [[ "$arv_ok" -eq 1 ]] || red "  [fail] Authenticated Root is still enabled."
+if [[ "$mode" == user ]]; then
+    if [[ "$sip_ok" -eq 0 ]]; then
+        red "  [fail] SIP filesystem protections are still on."
+        cat <<'EOF'
 
-    if [[ "$fv_off" -eq 0 ]]; then
-        red "  [fail] FileVault is on. Authenticated Root cannot be disabled until it is off."
+  Per-account mode does not touch the System volume, so it needs no reboot and
+  no Authenticated Root or FileVault change -- but launchd keeps its per-user
+  overrides only with SIP off. With SIP on, macOS drops them at every boot.
+
+  Shut down, hold the power button, choose Options, then Terminal:
+      csrutil disable
+  Reboot back into macOS, then run this installer again.
+EOF
+        exit 1
     fi
+    green "  [ok] SIP filesystem protections: disabled"
+    dim  "  [..] Authenticated Root and FileVault: not needed, no volume write"
+else
+    if [[ "$sip_ok" -eq 0 || "$arv_ok" -eq 0 ]]; then
+        [[ "$sip_ok" -eq 1 ]] || red "  [fail] SIP is still protecting the System volume."
+        [[ "$arv_ok" -eq 1 ]] || red "  [fail] Authenticated Root is still enabled."
 
-    cat <<'EOF'
+        if [[ "$fv_off" -eq 0 ]]; then
+            red "  [fail] FileVault is on. Authenticated Root cannot be disabled until it is off."
+        fi
+
+        cat <<'EOF'
 
   This patch edits files on the sealed System volume and re-seals a new boot
   snapshot. macOS only allows that with both protections off -- there is no
@@ -682,11 +850,12 @@ if [[ "$sip_ok" -eq 0 || "$arv_ok" -eq 0 ]]; then
            csrutil authenticated-root disable
     3. Reboot back into macOS, then run this installer again.
 EOF
-    exit 1
+        exit 1
+    fi
+    green "  [ok] SIP filesystem protections: disabled"
+    green "  [ok] Authenticated Root: disabled"
 fi
-green "  [ok] SIP filesystem protections: disabled"
-green "  [ok] Authenticated Root: disabled"
-dim  "  [..] macOS $os_version ($(uname -m))"
+dim  "  [..] macOS $os_version ($(uname -m)) ($(mode_label))"
 
 if [[ "$managed" -eq 1 && "$allow_managed" -eq 0 ]]; then
     red "  [fail] this Mac is enrolled with an MDM server."
@@ -742,7 +911,7 @@ dim "  [..] scope: $(scope_label)"
 # ---------------------------------------------------------------------------
 # 3. Install / refresh the patch script and the daemon
 # ---------------------------------------------------------------------------
-blue "==> Installing patch script and daemon"
+blue "==> Installing patch script"
 install -d -m 755 /Library/Scripts
 debug "before: $(shasum -a 256 "$SCRIPT_DEST" "$DAEMON_DEST" 2>/dev/null | tr '\n' ' ' || true)"
 
@@ -757,14 +926,45 @@ install_file() {   # src dest mode
     fi
 }
 
-install_file "$SRC_DIR/lib/disable-screentime.sh"        "$SCRIPT_DEST" 755
-install_file "$SRC_DIR/lib/com.disable-screentime.plist" "$DAEMON_DEST" 644
+install_file "$SRC_DIR/lib/disable-screentime.sh" "$SCRIPT_DEST" 755
+
+if [[ "$mode" == user ]]; then
+    # Nothing on the System volume is patched in this mode, so there is no boot
+    # daemon: a login agent runs in every session and acts only for the chosen
+    # account. The overrides themselves belong to launchd, not to MSTR.
+    dim "  [..] per-account mode: no boot daemon, a login agent instead"
+    launchctl bootout "system/$DAEMON_LABEL" >/dev/null 2>&1 || true
+    rm -f "$DAEMON_DEST"
+    install -d -m 755 /Library/LaunchAgents
+    install_file "$SRC_DIR/lib/disable-screentime-login.sh" "$LOGIN_SCRIPT_DEST" 755
+    install_file "$SRC_DIR/lib/com.disable-screentime.user.plist" "$USER_AGENT_DEST" 644
+    # /Library/LaunchAgents loads at the next login anyway; starting it now
+    # means the agent is registered for this session too (it is idempotent).
+    launchctl enable "gui/$target_uid/$USER_AGENT_LABEL" >/dev/null 2>&1 || true
+    launchctl bootstrap "gui/$target_uid" "$USER_AGENT_DEST" >/dev/null 2>&1 || true
+else
+    install_file "$SRC_DIR/lib/com.disable-screentime.plist" "$DAEMON_DEST" 644
+    # Coming back from per-account mode: clear that account's overrides, or they
+    # would keep Screen Time off for it after the system-wide patch is removed.
+    if [[ "$old_mode" == user && -n "$old_uid" ]]; then
+        dim "  [..] clearing per-account overrides from the previous install"
+        bash "$SRC_DIR/lib/disable-screentime.sh" --user="$old_uid" \
+            --enable --scope=everything >/dev/null 2>&1 || true
+    fi
+    for u in $real_user_list; do
+        launchctl bootout "gui/$(uid_for "$u")/$USER_AGENT_LABEL" >/dev/null 2>&1 || true
+    done
+    rm -f "$USER_AGENT_DEST" "$LOGIN_SCRIPT_DEST"
+fi
 
 # The terminal app and the mstr command are installed too: `install.sh --ui`
 # uses the clone, but after this they keep working without it.
 install -d -m 755 /usr/local/bin
 install_file "$SRC_DIR/lib/mstr-tui.sh" "$TUI_DEST" 755
 install_file "$SRC_DIR/bin/mstr"        "$MSTR_BIN" 755
+# Standalone, so `mstr ios` keeps working when the clone is gone (the profile
+# it writes is the only job; it needs nothing else from this repo).
+install_file "$SRC_DIR/lib/mstr-ios.sh"  "$IOS_DEST" 755
 
 # The patch records next to the script: the daemon reads them on every boot to
 # know what its saved scope means, so they are installed, not copied ad hoc.
@@ -804,6 +1004,30 @@ else
     mv "$SCOPE_FILE.tmp" "$SCOPE_FILE"
     green "  [ok] scope saved: $(scope_label)"
 fi
+
+# The library, the login agent and mstr read these to know which mode is on.
+if [[ "$(cat "$MODE_FILE" 2>/dev/null)" == "$mode" ]]; then
+    green "  [ok] mode remembered: $(mode_label)"
+else
+    printf '%s\n' "$mode" > "$MODE_FILE.tmp"
+    chmod 644 "$MODE_FILE.tmp"
+    chown root:wheel "$MODE_FILE.tmp"
+    mv "$MODE_FILE.tmp" "$MODE_FILE"
+    green "  [ok] mode saved: $(mode_label)"
+fi
+if [[ "$mode" == user ]]; then
+    if [[ "$(cat "$UID_FILE" 2>/dev/null)" == "$target_uid" ]]; then
+        green "  [ok] account remembered: $me (uid $target_uid)"
+    else
+        printf '%s\n' "$target_uid" > "$UID_FILE.tmp"
+        chmod 644 "$UID_FILE.tmp"
+        chown root:wheel "$UID_FILE.tmp"
+        mv "$UID_FILE.tmp" "$UID_FILE"
+        green "  [ok] account saved: $me (uid $target_uid)"
+    fi
+else
+    rm -f "$UID_FILE"
+fi
 debug "after:  $(shasum -a 256 "$SCRIPT_DEST" "$DAEMON_DEST" 2>/dev/null | tr '\n' ' ' || true)"
 debug "source: $(shasum -a 256 "$SRC_DIR/lib/disable-screentime.sh" "$SRC_DIR/lib/com.disable-screentime.plist" | tr '\n' ' ')"
 
@@ -811,17 +1035,23 @@ debug "source: $(shasum -a 256 "$SRC_DIR/lib/disable-screentime.sh" "$SRC_DIR/li
 # 4. Apply the patch. The running snapshot is checked first so the last thing
 #    printed is an accurate answer to "do I need to reboot?".
 # ---------------------------------------------------------------------------
-blue "==> Applying patch to the System volume"
+blue "==> Applying patch ($(mode_label))"
 # Ask the patch script itself, so this file holds no copy of the agent list and
 # the two can never disagree about what "patched" means.
 patched=1
-bash "$SCRIPT_DEST" --check --scope="$scope" >/dev/null 2>&1 || patched=0
+if [[ "$mode" == user ]]; then
+    bash "$SCRIPT_DEST" --user="$target_uid" --check --scope="$scope" >/dev/null 2>&1 || patched=0
+    patch_args=(--user="$target_uid")
+else
+    bash "$SCRIPT_DEST" --global --check --scope="$scope" >/dev/null 2>&1 || patched=0
+    patch_args=(--global)
+fi
 debug "--check says patched=$patched"
 
-# Forward the debug flag so the mount, the plist writes and bless are traced too.
+# Forward the debug flag so the plist writes, mount and bless are traced too.
 patch_flag=""
 [[ "$debug" -eq 1 ]] && patch_flag="--debug"
-if ! bash "$SCRIPT_DEST" $patch_flag --scope="$scope"; then
+if ! bash "$SCRIPT_DEST" $patch_flag "${patch_args[@]}" --scope="$scope"; then
     red "  [fail] patching failed -- see the messages above"
     exit 1
 fi
@@ -829,38 +1059,69 @@ fi
 # ---------------------------------------------------------------------------
 # 5. Load the daemon (re-applies the patch after macOS updates)
 # ---------------------------------------------------------------------------
-blue "==> Loading boot daemon"
-launchctl enable "system/$DAEMON_LABEL" >/dev/null 2>&1 || true
-launchctl bootout "system/$DAEMON_LABEL" >/dev/null 2>&1 || true
-launchctl bootstrap system "$DAEMON_DEST"
+if [[ "$mode" == global ]]; then
+    blue "==> Loading boot daemon"
+    launchctl enable "system/$DAEMON_LABEL" >/dev/null 2>&1 || true
+    launchctl bootout "system/$DAEMON_LABEL" >/dev/null 2>&1 || true
+    launchctl bootstrap system "$DAEMON_DEST"
 
-if ! launchctl print "system/$DAEMON_LABEL" >/dev/null 2>&1; then
-    red "  [fail] daemon did not register"
-    debug "launchctl print output: $(launchctl print "system/$DAEMON_LABEL" 2>&1 | tr '\n' ';')"
-    exit 1
+    if ! launchctl print "system/$DAEMON_LABEL" >/dev/null 2>&1; then
+        red "  [fail] daemon did not register"
+        debug "launchctl print output: $(launchctl print "system/$DAEMON_LABEL" 2>&1 | tr '\n' ';')"
+        exit 1
+    fi
+    green "  [ok] $DAEMON_LABEL registered"
+    debug "daemon: $(launchctl print "system/$DAEMON_LABEL" 2>&1 | grep -E 'state =|last exit code|runs =' | tr '\n' ';')"
+    debug "log: $(tail -3 /var/log/disable-screentime.log 2>/dev/null | tr '\n' ';' || echo '<none>')"
+else
+    blue "==> Per-account agent"
+    green "  [ok] $USER_AGENT_LABEL installed; it reruns at each login for $me"
 fi
-green "  [ok] $DAEMON_LABEL registered"
-debug "daemon: $(launchctl print "system/$DAEMON_LABEL" 2>&1 | grep -E 'state =|last exit code|runs =' | tr '\n' ';')"
-debug "log: $(tail -3 /var/log/disable-screentime.log 2>/dev/null | tr '\n' ';' || echo '<none>')"
 
 # ---------------------------------------------------------------------------
 # 6. Report
 # ---------------------------------------------------------------------------
 echo
-if [[ "$patched" -eq 1 ]]; then
-    green "Done. Screen Time is off and nothing needs rebooting."
-else
-    green "Done. The patch is sealed into a new boot snapshot."
+if [[ "$mode" == user ]]; then
+    green "Done. Screen Time is off for $me only; other accounts are untouched."
     echo
-    echo "  >>>>>>>>>>>>>>>>>>>>>  REBOOT REQUIRED  <<<<<<<<<<<<<<<<<<<<<"
-    echo "  One reboot, and it is up to you: save your work and restart when"
-    echo "  convenient. This session still runs the old snapshot, so Screen"
-    echo "  Time is only off after the restart. The installer will not reboot"
-    echo "  your Mac for you."
+    echo "  No reboot, and the System volume was not changed."
+    dim  "  Shared system daemons keep running for every account."
+    dim  "  The login agent reapplies this account's services at each login."
+else
+    if [[ "$patched" -eq 1 ]]; then
+        green "Done. Screen Time is off and nothing needs rebooting."
+    else
+        green "Done. The patch is sealed into a new boot snapshot."
+        echo
+        echo "  >>>>>>>>>>>>>>>>>>>>>  REBOOT REQUIRED  <<<<<<<<<<<<<<<<<<<<<"
+        echo "  One reboot, and it is up to you: save your work and restart when"
+        echo "  convenient. This session still runs the old snapshot, so Screen"
+        echo "  Time is only off after the restart. The installer will not reboot"
+        echo "  your Mac for you."
+    fi
 fi
 echo
-dim "From any terminal: mstr (the app), mstr --log (daemon log), sudo mstr pause 2h"
-dim "Keep SIP and Authenticated Root disabled: the daemon needs them to re-apply"
-dim "the patch after macOS updates. After an update, Screen Time may be live for"
-dim "exactly one boot while the daemon re-seals; the next boot is clean."
+# A macOS release can add or rename a job. Then the patch covers less than what
+# was asked for while --check still calls the Mac done, so name what is left.
+unknown_jobs="$(bash "$SCRIPT_DEST" --audit 2>/dev/null || true)"
+if [[ -n "$unknown_jobs" ]]; then
+    red "  [..] this macOS runs Screen Time jobs MSTR has no record of:"
+    while IFS=$'\t' read -r unknown_label unknown_exec; do
+        [[ -n "$unknown_label" ]] && dim "       $unknown_label"
+    done <<<"$unknown_jobs"
+    red "       They are still running. Update MSTR for this macOS version."
+    echo
+fi
+if [[ "$mode" == user ]]; then
+    dim "From any terminal: mstr (the app), mstr --log, sudo mstr pause 2h"
+    dim "Keep SIP disabled: launchd keeps the per-account overrides only with SIP"
+    dim "off, and macOS updates clear them until the next login re-applies them."
+else
+    dim "From any terminal: mstr (the app), mstr --log (daemon log), sudo mstr pause 2h"
+    dim "Keep SIP and Authenticated Root disabled: the daemon needs them to re-apply"
+    dim "the patch after macOS updates. After an update, Screen Time may be live for"
+    dim "exactly one boot while the daemon re-seals; the next boot is clean."
+fi
+dim "iPhone/iPad: mstr ios writes a profile to AirDrop to them"
 debug "finished with status 0"

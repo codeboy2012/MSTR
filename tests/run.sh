@@ -29,9 +29,13 @@ printf 'MSTR tests -- /bin/bash %s\n' "$(/bin/bash -c 'echo $BASH_VERSION')"
 
 # ---------------------------------------------------------------------------
 section "syntax"
-for f in install.sh uninstall.sh lib/*.sh bin/mstr tests/run.sh tests/pause_resume.sh tests/shellcheck.sh; do
+for f in install.sh uninstall.sh lib/*.sh bin/mstr tests/run.sh tests/pause_resume.sh tests/patch_sandbox.sh tests/shellcheck.sh; do
     [[ -f "$f" ]] || continue
     if "$SH" -n "$f" 2>"$TMP/err"; then ok "bash -n $f"; else bad "bash -n $f: $(head -1 "$TMP/err")"; fi
+done
+for p in lib/*.plist; do
+    [[ -f "$p" ]] || continue
+    if plutil -lint "$p" >/dev/null 2>&1; then ok "plutil -lint $p"; else bad "plutil -lint $p"; fi
 done
 if command -v python3 >/dev/null 2>&1; then
     python3 -m py_compile tests/tui_keys.py >/dev/null 2>&1 && ok "py_compile tests/tui_keys.py" \
@@ -132,6 +136,33 @@ printf '%s\n' "$out" | grep -q "$TMP/prefs-un/com.disable-screentime.orig" \
     || bad "dry run did not list the records"
 
 # ---------------------------------------------------------------------------
+section "per-account uninstall --dry-run"
+mkdir -p "$TMP/prefs-um"
+printf 'user\n' > "$TMP/prefs-um/com.disable-screentime.mode"
+printf '501\n' > "$TMP/prefs-um/com.disable-screentime.uid"
+printf 'all\n' > "$TMP/prefs-um/com.disable-screentime.scope"
+printf 'com.apple.ScreenTimeAgent\ttrue\n' > "$TMP/prefs-um/com.disable-screentime.orig"
+out=$(MSTR_PREFS="$TMP/prefs-um" "$SH" uninstall.sh --no-pull --dry-run --scope=all 2>&1)
+rc=$?
+[[ "$rc" -eq 0 ]] && ok "per-account uninstall --dry-run runs" \
+    || bad "per-account uninstall --dry-run exited $rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
+printf '%s\n' "$out" | grep -q 'mode: per-account (uid 501)' \
+    && ok "it reads the installed per-account mode" \
+    || bad "per-account mode line missing"
+printf '%s\n' "$out" | grep -q 'No System volume write, no snapshot, no reboot' \
+    && ok "it promises no volume write and no reboot" \
+    || bad "per-account dry-run promised the wrong thing"
+printf '%s\n' "$out" | grep -q 'REBOOT REQUIRED' \
+    && bad "per-account dry-run asked for a reboot" \
+    || ok "per-account dry-run needs no reboot"
+printf '%s\n' "$out" | grep -qE 're-enable +com\.apple\.ScreenTimeAgent' \
+    && ok "it plans to re-enable the account's services" \
+    || bad "per-account restore plan missing"
+[[ -f "$TMP/prefs-um/com.disable-screentime.mode" && -f "$TMP/prefs-um/com.disable-screentime.uid" ]] \
+    && ok "dry run keeps the mode records" \
+    || bad "dry run removed the mode records"
+
+# ---------------------------------------------------------------------------
 section "managed Mac"
 mkdir -p "$TMP/bin-mdm"
 printf '#!/bin/bash\necho "Enrolled via DEP: No"\necho "MDM enrollment: Yes"\n' > "$TMP/bin-mdm/profiles"
@@ -147,7 +178,7 @@ section "multi-user notice"
 mkdir -p "$TMP/bin-users"
 printf '#!/bin/bash\nprintf "%%s 501\\n" "$(id -un)"\nprintf "alex 502\\n"\n' > "$TMP/bin-users/dscl"
 chmod +x "$TMP/bin-users/dscl"
-PATH="$TMP/bin-users:$PATH" "$SH" install.sh --no-pull --check --scope=all >"$TMP/users.out" 2>&1
+PATH="$TMP/bin-users:$PATH" "$SH" install.sh --no-pull --check --scope=all --global >"$TMP/users.out" 2>&1
 grep -q 'other accounts on this Mac: alex' "$TMP/users.out" \
     && ok "second account is reported" || bad "second account was not reported"
 
@@ -155,16 +186,87 @@ mkdir -p "$TMP/bin-users1"
 printf '#!/bin/bash\nprintf "%%s 501\\n" "$(id -un)"\nprintf "root 0\\n"\n' > "$TMP/bin-users1/dscl"
 chmod +x "$TMP/bin-users1/dscl"
 PATH="$TMP/bin-users1:$PATH" SUDO_USER="$(id -un)" \
-    "$SH" install.sh --no-pull --check --scope=all >"$TMP/users1.out" 2>&1
+    "$SH" install.sh --no-pull --check --scope=all --global >"$TMP/users1.out" 2>&1
 grep -q 'other accounts on this Mac' "$TMP/users1.out" \
     && bad "elevated user was reported as another account" || ok "elevated user is not reported as another account"
 
 mkdir -p "$TMP/bin-users2"
 printf '#!/bin/bash\nprintf "%%s 501\\n" "$(id -un)"\nprintf "root 0\\n"\n' > "$TMP/bin-users2/dscl"
 chmod +x "$TMP/bin-users2/dscl"
-PATH="$TMP/bin-users2:$PATH" "$SH" install.sh --no-pull --check --scope=all >"$TMP/users2.out" 2>&1
+PATH="$TMP/bin-users2:$PATH" "$SH" install.sh --no-pull --check --scope=all --global >"$TMP/users2.out" 2>&1
 grep -q 'other accounts on this Mac' "$TMP/users2.out" \
     && bad "console user reported as another account without SUDO_USER" || ok "console user is not reported when no SUDO_USER is set"
+
+# ---------------------------------------------------------------------------
+section "per-account mode"
+# Two real accounts: the default becomes per-account instead of the sealed patch.
+PATH="$TMP/bin-users:$PATH" "$SH" install.sh --no-pull --check --scope=all >"$TMP/peruser.out" 2>&1 || true
+grep -q 'mode: per-account (.* only)' "$TMP/peruser.out" \
+    && ok "two real accounts default to per-account mode" \
+    || bad "two accounts did not default to per-account mode"
+grep -q 'Only .* is affected; other accounts keep Screen Time' "$TMP/peruser.out" \
+    && ok "per-account mode says other accounts are untouched" \
+    || bad "per-account notice missing"
+grep -q 'Authenticated Root and FileVault: not needed' "$TMP/peruser.out" \
+    && ok "per-account mode does not require Authenticated Root or FileVault" \
+    || bad "per-account prerequisites were wrong"
+
+# Guest and system accounts do not count.
+mkdir -p "$TMP/bin-guest"
+printf '#!/bin/bash\nprintf "%%s 501\\n" "%s"\nprintf "Guest 201\\n"\nprintf "_mds 202\\n"\n' "$(id -un)" \
+    > "$TMP/bin-guest/dscl"
+chmod +x "$TMP/bin-guest/dscl"
+PATH="$TMP/bin-guest:$PATH" "$SH" install.sh --no-pull --check --scope=all >"$TMP/guest.out" 2>&1 || true
+grep -q 'mode: system-wide' "$TMP/guest.out" \
+    && ok "Guest and system accounts are not counted as users" \
+    || bad "Guest was counted as a second user"
+
+# --per-user forces it even with one account.
+"$SH" install.sh --no-pull --check --scope=all --per-user >"$TMP/forced.out" 2>&1 || true
+grep -q 'mode: per-account' "$TMP/forced.out" \
+    && ok "--per-user forces per-account mode" \
+    || bad "--per-user did not take effect"
+
+# ---------------------------------------------------------------------------
+section "iPhone/iPad profile"
+out="$TMP/ios.mobileconfig"
+bash lib/mstr-ios.sh --out="$out" >"$TMP/ios.out" 2>&1
+rc=$?
+[[ "$rc" -eq 0 && -s "$out" ]] && ok "mstr-ios writes a profile" \
+    || bad "mstr-ios exited $rc: $(tail -2 "$TMP/ios.out" | tr '\n' ' ')"
+plutil -lint "$out" >/dev/null 2>&1 && ok "the profile is a valid plist" \
+    || bad "the profile is not a valid plist"
+grep -q 'com.apple.applicationaccess' "$out" && ok "it uses the Restrictions payload" \
+    || bad "the Restrictions payload is missing"
+grep -A1 '<key>allowEnablingRestrictions</key>' "$out" | grep -q '<false/>' \
+    && ok "allowEnablingRestrictions is false (Screen Time off)" \
+    || bad "allowEnablingRestrictions is not false"
+grep -A1 '<key>PayloadRemovalDisallowed</key>' "$out" | grep -q '<false/>' \
+    && ok "the profile stays removable" || bad "the profile cannot be removed"
+[[ "$(stat -f '%Lp' "$out")" == 644 ]] && ok "the profile is world-readable" \
+    || bad "the profile has the wrong mode"
+grep -qi 'supervised' "$TMP/ios.out" && ok "it says supervision is required" \
+    || bad "supervision requirement not mentioned"
+
+# --print is the machine-readable form: XML on stdout, the caveat on stderr.
+bash lib/mstr-ios.sh --print >"$TMP/ios.print" 2>"$TMP/ios.err"
+rc=$?
+[[ "$rc" -eq 0 ]] && head -1 "$TMP/ios.print" | grep -q '<?xml' \
+    && ok "--print writes the profile to stdout" || bad "--print did not print the profile"
+grep -qi 'supervised' "$TMP/ios.err" && ok "--print keeps the caveat off stdout" \
+    || bad "--print printed the caveat on stdout"
+
+# No root, and it is the path docs tell people to use.
+bash install.sh --no-pull --ios --out="$TMP/ios-install.mobileconfig" >"$TMP/ios2.out" 2>&1
+rc=$?
+[[ "$rc" -eq 0 && -s "$TMP/ios-install.mobileconfig" ]] \
+    && ok "install.sh --ios writes the profile without root" \
+    || bad "install.sh --ios exited $rc: $(tail -2 "$TMP/ios2.out" | tr '\n' ' ')"
+bash bin/mstr ios --out="$TMP/ios-mstr.mobileconfig" >"$TMP/ios3.out" 2>&1
+[[ $? -eq 0 && -s "$TMP/ios-mstr.mobileconfig" ]] && ok "mstr ios writes the profile" \
+    || bad "mstr ios failed: $(tail -2 "$TMP/ios3.out" | tr '\n' ' ')"
+bash bin/mstr --help | grep -q 'mstr ios' && ok "mstr --help mentions ios" \
+    || bad "mstr --help does not mention ios"
 
 # ---------------------------------------------------------------------------
 section "terminal app"
@@ -223,6 +325,18 @@ if [[ "$rc" -eq 0 ]]; then
 else
     bad "pause/resume sandbox ($n checks passed)"
     printf '%s\n' "$out" | grep -E '^  (FAIL|skip)' | sed 's/^/        /'
+fi
+
+# ---------------------------------------------------------------------------
+section "patch sandbox"
+out=$("$SH" tests/patch_sandbox.sh 2>&1)
+rc=$?
+n=$(printf '%s\n' "$out" | grep -c '^  ok')
+if [[ "$rc" -eq 0 ]]; then
+    ok "patch sandbox ($n checks)"
+else
+    bad "patch sandbox ($n checks passed)"
+    printf '%s\n' "$out" | grep -E '^  FAIL' | sed 's/^/        /'
 fi
 
 # ---------------------------------------------------------------------------

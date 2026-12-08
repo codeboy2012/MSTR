@@ -4,6 +4,96 @@ Tags match `install.sh --version` (installer version and commit). `install.sh --
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible.
 
+## v1.8.0 — 2026-12-08
+
+### Added
+
+- `mstr ios` (or `bash install.sh --ios`) writes a configuration profile for an
+  iPhone or iPad that switches Screen Time off there. It holds Apple's
+  Restrictions payload with `allowEnablingRestrictions = false`, which on iOS 12
+  and later turns Screen Time off and greys out *Enable Screen Time*. The file
+  goes to `~/Desktop/MSTR-iPhone-iPad.mobileconfig`, ready to AirDrop; `--print`
+  puts it on stdout and `--out=FILE` writes it anywhere. No root, and nothing on
+  this Mac changes.
+- The installer puts the generator in `/Library/Scripts/mstr-ios.sh`, so
+  `mstr ios` works after the clone is gone; `uninstall.sh` removes it and says
+  that a profile already installed on a device has to be removed there.
+
+### Notes
+
+- Apple applies `allowEnablingRestrictions` only to a supervised device. On an
+  unsupervised iPhone or iPad the profile installs but the restriction is not
+  enforced, so Screen Time keeps running. This is stated in the command's output
+  and in the README rather than hidden.
+- Supervision itself is not performed by MSTR, with either method: Apple
+  Configurator's Prepare erases the device, and the no-erase partial backup
+  restore (Cowabunga Lite's Enable Supervision and Skip Setup) needs
+  libimobiledevice's `idevicebackup2`, which a stock Mac does not have. The
+  README says which tool to use for which, instead of implying a wipe is the
+  only option.
+- Enable supervision only, with Skip Setup **off**. Skip Setup also writes
+  `com.apple.purplebuddy.plist`, and supervision without a real MDM/DEP
+  enrolment then fails with `unsupported_url` on the remote-management screen:
+  the phone does not get past setup until it is erased. Both the README and the
+  `mstr ios` output say this next to the profile instructions.
+- The profile stays removable (`PayloadRemovalDisallowed` is false): putting
+  Screen Time back is Settings > General > VPN & Device Management > Remove
+  Profile on the device.
+
+## v1.7.0 — 2026-12-08
+
+### Added
+
+- Per-account mode, chosen automatically when the Mac has two or more real local
+  accounts (Guest and system accounts do not count). Only the account that ran
+  the installer is affected: the 12 per-session services are disabled in that
+  account's launchd override list (`gui/<uid>`), with no System-volume write, no
+  snapshot and no reboot. Other accounts are untouched, and a login agent
+  reapplies it for the chosen account at each login.
+- `--global` and `--per-user` select the mode explicitly. `--per-user` also works
+  on a single-account Mac.
+- `--check`, `mstr apply/pause/resume`, the app and `uninstall.sh --dry-run`
+  understand both modes; the app shows "this account only".
+
+### Notes
+
+- The two shared system daemons (`com.apple.familycontrols`,
+  `com.apple.remotemanagementd`) live in the system domain and cannot be
+  per-account, so per-account mode leaves them running. Enforcement that goes
+  through them may survive for the chosen account.
+- Switching from system-wide to per-account needs `uninstall.sh` first; switching
+  back clears the per-account overrides so Screen Time is not left off for that
+  account.
+
+## v1.6.1 — 2026-12-08
+
+### Fixed
+
+- The patch could reseal another macOS install. It took the first APFS volume
+  with the System role from `diskutil apfs list`; on a Mac with a second install
+  or a bootable backup that can be a different volume, and blessing it changes
+  which system the Mac boots. It now uses the parent of `/`'s boot snapshot,
+  refuses when that cannot be established, and never guesses.
+- Sealing only tried `--bootefi` and then `--setBoot`. A build that rejects both
+  now falls back to a plain `--create-snapshot`, and a seal that leaves the
+  snapshot count unchanged is reported instead of silently claiming success.
+
+### Added
+
+- `--audit`: launchd jobs that run one of the patched binaries under a label
+  MSTR has no record of, so a macOS release that renames a job is visible rather
+  than silently unprotected. The installer prints what it finds.
+- `--print-volume`: the System volume that would be patched. Read-only.
+- `tests/patch_sandbox.sh`: patch, seal, `--check` and `--enable` against a
+  simulated Mac — temporary volume, stub `diskutil`/`mount`/`bless`/`id` and a
+  fake launchd override store — covering one and two installs, all three seal
+  forms and per-account mode. The suite runs it.
+
+### Changed
+
+- `MSTR_SYSTEM_LIBRARY` moves the launchd tree, so the patch library can be run
+  against a simulated Mac instead of this one.
+
 ## v1.6.0 — 2026-12-07
 
 ### Fixed

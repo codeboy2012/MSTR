@@ -6,7 +6,10 @@ reporting, not just the switches in System Settings.
 
 One command, one question, one reboot. Built for macOS 15 (Sequoia), 26 (Tahoe)
 and 27 (Golden Gate), Apple Silicon and Intel; tested on 26 (Intel) and by the
-original author on 27 (Apple Silicon).
+original author on 27 (Apple Silicon). On a Mac with more than one account it
+switches Screen Time off only for the account that runs it, with no reboot. For
+an iPhone or iPad it writes the configuration profile that does the same there
+— see [iPhone and iPad](#iphone-and-ipad).
 
 > **Read this before you start.** MSTR needs two of macOS's security protections
 > switched off: System Integrity Protection and Authenticated Root. That is a
@@ -32,9 +35,10 @@ original author on 27 (Apple Silicon).
 ### You keep everything else
 
 Your files, apps, accounts, iCloud data, App Store purchases, updates and
-security updates are untouched. MSTR edits launchd job definitions on the sealed
-System volume and re-seals a boot snapshot; it does not touch your data, your
-Apple Account, or anything online.
+security updates are untouched. In system-wide mode MSTR edits launchd job
+definitions on the sealed System volume and re-seals a boot snapshot; in
+per-account mode it writes nothing there and only changes that account's launchd
+overrides. Neither touches your data, your Apple Account, or anything online.
 
 The **Sign Out** button in your Apple Account pane usually comes *back*: on a
 family Mac with Screen Time on, macOS hides it so a child can't slip out of the
@@ -49,10 +53,11 @@ decides **in the cloud** — see [Sign Out and the cloud](#sign-out-and-the-clou
 
 ## Read this first: two security switches
 
-MSTR edits files on the sealed System volume and re-seals a new boot snapshot.
-macOS only allows that with both protections off, and the installer cannot flip
-them itself: `csrutil` only accepts those commands from Recovery. It also will
-not reboot your Mac for you, so it stops and tells you what to do:
+In system-wide mode MSTR edits files on the sealed System volume and re-seals a
+new boot snapshot. macOS only allows that with both protections off, and the
+installer cannot flip them itself: `csrutil` only accepts those commands from
+Recovery. It also will not reboot your Mac for you, so it stops and tells you
+what to do:
 
 1. **System Settings → Privacy & Security → FileVault → Turn Off.**
    Authenticated Root cannot be disabled while FileVault is on.
@@ -62,7 +67,8 @@ not reboot your Mac for you, so it stops and tells you what to do:
 3. Reboot into macOS and run the installer again.
 
 `--check` reports whether these are still on, and refuses to pretend the patch
-can be applied while they are.
+can be applied while they are. Per-account mode needs only SIP off: it writes no
+System-volume files, so Authenticated Root and FileVault can stay as they are.
 
 ---
 
@@ -76,18 +82,23 @@ sudo bash install.sh
 
 The installer pulls the newest commit before doing anything, checks the
 prerequisites, asks what to switch off, shows one warning you must answer with
-`yes`, installs the patch script and the daemon, applies the patch and tells you
-whether a reboot is needed. It never reboots for you.
+`yes`, installs the patch script and the boot daemon (or, with several accounts, the
+per-account login agent), applies the patch and tells you whether a reboot is
+needed. It never reboots for you.
 
 The choice is remembered in `/Library/Preferences/com.disable-screentime.scope`,
 and a boot daemon re-applies it after macOS updates (which ship a fresh,
-unpatched System volume).
+unpatched System volume). In per-account mode a login agent re-applies it for
+that account at each login instead.
 
 ```bash
 sudo bash install.sh --check              # read-only report, no changes, no root
 sudo bash install.sh --scope=everything   # answer without being asked
 sudo bash install.sh --list               # every service MSTR can touch
 sudo bash install.sh --ui                 # open the terminal app and apply
+sudo bash install.sh --per-user           # this account only, even with one account
+sudo bash install.sh --global             # force system-wide with several accounts
+bash install.sh --ios                     # iPhone/iPad profile, no root, no reboot
 sudo bash install.sh --version
 ```
 
@@ -105,6 +116,10 @@ Exit codes: `0` applied, `1` still to do, `2` blocked by a prerequisite.
 | 4 | **Sign Out only** | 1 | Just Family Circle, to try to unblock Sign Out. Not offered on a child/teen account a parent manages — see below |
 | 5 | **Everything** | 14 | All of the above plus the three Ask to Buy services |
 | 6 | **Manual** | your pick | Choose individual services by number |
+
+With several accounts, per-account mode acts on the per-session services in that
+choice; the shared system daemons in it stay running, because they cannot be
+per-account.
 
 Whichever you pick, the same sentence is shown in bold and underlined, and
 nothing is installed until you type `yes`. Anything else cancels with nothing
@@ -238,13 +253,14 @@ file keep working if the clone is moved or deleted:
 | `sudo mstr pause 2h` | re-enable everything for 2h, then re-apply itself |
 | `mstr pause 2h --dry-run` | show what that would do, change nothing |
 | `sudo mstr resume` | end a pause early |
-| `mstr --log` | daemon log tail, last exit code, pending reboot, active pause |
+| `mstr ios` | write the iPhone/iPad profile to `~/Desktop` |
+| `mstr --log` | daemon log tail, last exit code, pending reboot, active pause (per-account: points at the unified log) |
 | `mstr --list-jobs` | the catalogue, with scopes |
 
 **Pause** is the deliberate version of what people used to run `uninstall.sh`
 for: it re-enables the jobs now, records the expiry, schedules a one-shot
-LaunchDaemon for that minute, and the boot daemon skips patching while the pause
-is live. When the time is up MSTR re-applies the saved scope by itself. A reboot
+LaunchDaemon for that minute, and the boot daemon (or, per-account, the login
+agent) skips patching while the pause is live. When the time is up MSTR re-applies the saved scope by itself. A reboot
 during the pause does not cancel it. The expiry job is set for the first minute
 after the time you asked for, and if launchd ever runs it early it re-aims itself
 instead of ending the pause. If re-enabling fails, no pause is recorded, so the
@@ -257,6 +273,62 @@ log rolls over to `.1` at 256 KiB.
 
 ---
 
+## iPhone and iPad
+
+iPhone and iPad Screen Time is not a set of launchd jobs, so there is nothing to
+patch there: Apple's only supported switch is a configuration profile. MSTR
+writes that profile for you, and it changes nothing on the Mac.
+
+```bash
+mstr ios                  # -> ~/Desktop/MSTR-iPhone-iPad.mobileconfig
+bash install.sh --ios     # same thing straight from the clone
+```
+
+The profile holds Apple's Restrictions payload with
+`allowEnablingRestrictions = false`: on iOS 12 and later that turns Screen Time
+off and greys out **Enable Screen Time** in Settings.
+
+> **It only bites on a supervised iPhone or iPad.** Apple treats that key as a
+> supervised-only restriction, so on an unsupervised device the profile installs
+> and is simply not applied — Settings → General → VPN & Device Management shows
+> it, Screen Time keeps running.
+
+There are two ways to supervise a device, and only one of them erases it:
+
+- **Apple Configurator → Prepare** (or a school/business manager) erases the
+  device and sets it up again as supervised. Back it up first.
+- **A partial backup restore** supervises without erasing. It writes
+  `CloudConfigurationDetails.plist` (`IsSupervised`, `OrganizationName`) into
+  the device's backup domain and restores it with `mobilebackup2 --system
+  --settings`. That is what Cowabunga Lite's **Enable Supervision** does, under
+  the machine's own name, and it keeps the data. It can upset configuration
+  profiles, as Cowabunga's own warning says, and it is not an Apple-supported
+  operation.
+
+> **Leave Skip Setup off.** Cowabunga's *Skip Setup* also writes
+> `ManagedPreferencesDomain/mobile/com.apple.purplebuddy.plist`
+> (`SetupDone`, `SetupFinishedAllSteps`). With supervision on but no real
+> MDM/DEP enrolment, that pair leaves iOS expecting a remote enrolment it
+> cannot reach: setup fails with `unsupported_url` and the phone does not get
+> past it — the remote-MDM brick. Enable supervision only and let the setup
+> screen run. If it has already happened, the device needs an erase/restore;
+> no profile undoes it.
+
+MSTR writes the profile only: it does not perform that restore, because it would
+need a device library (`libimobiledevice`'s `idevicebackup2`) that a stock Mac
+does not have, and a home-made backup can leave a phone on the "partially set
+up" screen. So the order is: **Enable Supervision** in Cowabunga Lite with
+**Skip Setup off**, finish the setup screen, then install this profile. No
+profile switches Screen Time off on an unsupervised device; there the Screen
+Time passcode, set on the device itself, is the only lock.
+
+Install it by AirDropping the file to the device (unlocked), then **Settings →
+General → VPN & Device Management → MSTR — Screen Time off → Install**. One
+profile per device; the same file works for each. To undo, remove the profile in
+that same pane — the uninstaller removes MSTR from this Mac and cannot reach
+another device. `mstr ios --print` puts the profile on stdout if you would
+rather host or sign it yourself.
+
 ## Managed Macs, and other accounts
 
 A Mac enrolled with an MDM server (school, employer) is not this account's to
@@ -265,9 +337,22 @@ break enrolment. `install.sh` and `--check` detect it (`profiles status -type
 enrollment`) and refuse; `--allow-managed` continues anyway when you really do
 own the machine.
 
-The patch is **system-wide**. If the Mac has other real local accounts, the
-installer says so before asking for `yes` — they lose Screen Time too — but it
-does not block: it is still your Mac.
+The patch is **system-wide** when the Mac has one real local account: every
+service is switched off for everyone, which is the same person. With two or
+more, the installer uses **per-account mode** instead: only the account that ran
+it loses Screen Time, through launchd's per-user override list (`gui/<uid>`).
+Nothing on the System volume is written, so no snapshot is sealed and no reboot
+is needed, and a login agent reapplies it for that account at each login. Guest
+and system accounts are never counted as users.
+
+Per-account mode cannot reach the two shared system daemons
+(`com.apple.familycontrols`, `com.apple.remotemanagementd`): they live in the
+system domain, so switching them off would affect every account. They stay
+running, which also means enforcement that goes through them may survive.
+
+`--global` and `--per-user` choose the mode explicitly. Moving between the two
+needs `uninstall.sh` first, because the sealed patch affects every account until
+it is undone.
 
 ---
 
@@ -288,12 +373,20 @@ by surprise. `bash lib/disable-screentime.sh --restore-plan` prints the plan
 tests/run.sh
 ```
 
-43 checks, no root, no reboots, no network: `bash -n` on every script, the patch
-catalogue and its scope counts (5/8/1/11/14), `--status` shape, the custom-scope
-guard, the recorded-original restore plan, the MDM refusal, the second-account
-notice, and every key the terminal app understands — driven through a real pty
-under `/bin/bash` 3.2 at two terminal sizes, where the arrow-key regression lived. `tests/shellcheck.sh`
-runs ShellCheck when it is installed and reports SKIP when it is not.
+No root, no reboots, no network: `bash -n` on every script, the patch catalogue
+and its scope counts (5/8/1/11/14), `--status` shape, the custom-scope guard,
+the recorded-original restore plan, the MDM refusal, the second-account notice,
+the iPhone/iPad profile (written to a temp file and linted as a plist), and
+every key the terminal app understands — driven through a real pty under
+`/bin/bash` 3.2 at two terminal sizes, where the arrow-key regression lived.
+
+`tests/pause_resume.sh` runs pause/resume in a fake-root tree.
+`tests/patch_sandbox.sh` runs the patch itself against a simulated Mac: stub
+`diskutil`, `mount`, `bless`, `id` and `launchctl`, a temporary volume and a
+fixture APFS layout, so a second install, a non-snapshot boot, every seal form,
+per-account overrides and the renamed-job audit are exercised without touching
+this Mac. `tests/shellcheck.sh` runs ShellCheck when it is installed and reports
+SKIP when it is not.
 
 ---
 
@@ -382,16 +475,21 @@ protections afterwards, in Recovery: `csrutil enable` and
 - **Apple updates replace the System volume.** The daemon re-applies the patch
   at boot; if an update changes a job's name, that job is skipped rather than
   guessed at.
-- **Every local account is affected.** The patch is not per-user. The installer
-  names the other accounts on the Mac before it asks for `yes`.
+- **In system-wide mode every local account is affected.** The sealed patch is
+  not per-account. With two or more real accounts the installer uses per-account
+  mode instead, which leaves the others alone but cannot switch off the two
+  shared daemons.
 - **This is not an App Store app and is not notarised.** It is a shell script
   you can read, running as root, changing system files. Read it first.
 
 ## Requirements
 
 - macOS 11 or later (15, 26 and 27 are the tested targets)
-- Apple Silicon or Intel
-- SIP filesystem protections off, Authenticated Root off, FileVault off
+- Apple Silicon or Intel. The System volume is found from the booted snapshot,
+  not from a fixed disk number, so a second macOS install or a bootable backup
+  is never the one that gets sealed
+- SIP filesystem protections off. Authenticated Root and FileVault off only for
+  system-wide mode: per-account mode writes no System-volume files
 - No MDM enrolment, unless `--allow-managed` is given on purpose: a managed Mac
   is refused, because a school or employer owns that policy and can re-manage it
   remotely
@@ -402,12 +500,16 @@ protections afterwards, in Recovery: `csrutil enable` and
 install.sh                     installer: choices, patch records, daemon, --ui app
 uninstall.sh                   the same in reverse
 lib/disable-screentime.sh      the patch itself; reads patches/ and applies a scope
-lib/com.disable-screentime.plist  the boot daemon
+lib/com.disable-screentime.plist  the boot daemon (system-wide mode)
+lib/disable-screentime-login.sh  per-account login helper (chosen account only)
+lib/com.disable-screentime.user.plist  the per-account login agent
 patches/NN-<label>.patch       one file per launchd job: ids, scopes, descriptions
 lib/mstr-tui.sh                the terminal app (`install.sh --ui`, installed as mstr)
-bin/mstr                       the installed command: app, apply, pause/resume, --log
+lib/mstr-ios.sh                the iPhone/iPad profile generator (`mstr ios`)
+bin/mstr                       the installed command: app, apply, pause/resume, ios, --log
 tests/run.sh                   the regression suite (no root)
 tests/pause_resume.sh          the pause/resume path in a fake-root sandbox
+tests/patch_sandbox.sh         the patch itself against a simulated Mac
 tests/tui_keys.py              pty driver for the terminal-app checks
 tests/shellcheck.sh            ShellCheck, skipped when not installed
 CHANGELOG.md                   what changed in each release, with tags

@@ -15,7 +15,9 @@
 # Root disabled -- --create-snapshot needs both off.
 #
 # Usage: disable-screentime.sh [--check] [--enable] [--debug] [--list] [--status]
-#                            [--restore-plan] [--scope=all|screentime|family|signout|everything|custom]
+#                            [--restore-plan] [--audit] [--print-volume]
+#                            [--user=<uid>|--global]
+#                            [--scope=all|screentime|family|signout|everything|custom]
 #   --scope   what to act on. all = Screen Time + Family Controls (default),
 #             screentime = Screen Time jobs only, family = Family Controls only,
 #             signout = only the family-membership daemon, to unblock the Apple
@@ -33,11 +35,25 @@
 #             the values recorded in com.disable-screentime.orig.
 #   --restore-plan  print "label<TAB>keep|enable" for the scope from that
 #             record. Read-only; what --enable will do to each job.
+#   --audit   list launchd jobs that run one of the binaries this catalogue
+#             patches under a label it does not know: a macOS release that
+#             renames a job would otherwise leave it running while --check said
+#             the Mac was done. Read-only; "label<TAB>exec" per line, exit 1 if
+#             any were found.
+#   --print-volume  print the APFS System volume that would be patched and exit.
+#             Read-only; used by tests/ and when a Mac has more than one macOS
+#             install.
+#   --user=<uid>  act only on that account, through launchd's per-user override
+#             list (gui/<uid>): no System volume write, no snapshot, no reboot.
+#             The two shared system daemons cannot be per-account and stay
+#             running. Without --user or --global the saved .mode is used.
+#   --global  force the system-wide sealed patch.
 #
 # State kept in /Library/Preferences (MSTR_PREFS moves it, tests use a tmpdir):
 #   .scope   the saved choice      .jobs   the manual pick
 #   .orig    Disabled before MSTR  .state  pending=1 while a reboot is owed
 #   .pause   epoch until jobs are deliberately left enabled (mstr pause)
+#   .mode    global | user   .uid   the account per-account mode acts on
 #   --check   report state only: exit 0 = patched, 1 = patch still needed.
 #             The installer uses this so both files share one rule for what
 #             counts as patched; they cannot drift apart.
@@ -49,14 +65,19 @@
 
 set -uo pipefail
 
-AGENT_DIR=/System/Library/LaunchAgents
-DAEMON_DIR=/System/Library/LaunchDaemons
+# MSTR_SYSTEM_LIBRARY moves the launchd jobs for tests, so the patch can be run
+# against a simulated Mac (tests/patch_sandbox.sh) instead of this one.
+SYS_LIBRARY="${MSTR_SYSTEM_LIBRARY:-/System/Library}"
+AGENT_DIR="$SYS_LIBRARY/LaunchAgents"
+DAEMON_DIR="$SYS_LIBRARY/LaunchDaemons"
 PREFS="${MSTR_PREFS:-/Library/Preferences}"
 SCOPE_FILE="$PREFS/com.disable-screentime.scope"
 JOBS_FILE="$PREFS/com.disable-screentime.jobs"
 ORIG_FILE="$PREFS/com.disable-screentime.orig"
 STATE_FILE="$PREFS/com.disable-screentime.state"
 PAUSE_FILE="$PREFS/com.disable-screentime.pause"
+MODE_FILE="$PREFS/com.disable-screentime.mode"
+UID_FILE="$PREFS/com.disable-screentime.uid"
 LOG_FILE=/var/log/disable-screentime.log
 PB=/usr/libexec/PlistBuddy
 
@@ -82,6 +103,10 @@ debug_enabled=0
 list=0
 status=0
 restore_plan=0
+audit=0
+print_volume=0
+user_uid=""
+force_global=0
 scope=""
 for arg in "$@"; do
     case "$arg" in
@@ -91,9 +116,13 @@ for arg in "$@"; do
         --list) list=1 ;;
         --status) status=1 ;;
         --restore-plan) restore_plan=1 ;;
+        --audit) audit=1 ;;
+        --print-volume) print_volume=1 ;;
+        --user=*) user_uid=${arg#--user=} ;;
+        --global) force_global=1 ;;
         --scope=*) scope=${arg#--scope=} ;;
         *)
-            say "error: unknown option '$arg' (use --check, --enable, --debug, --list, --status, --scope=...)" >&2
+            say "error: unknown option '$arg' (use --check, --enable, --debug, --list, --status, --audit, --user=<uid>, --scope=...)" >&2
             exit 1
             ;;
     esac
@@ -107,6 +136,18 @@ case "$scope" in
     all|screentime|family|signout|everything|custom) ;;
     *) scope=all ;;
 esac
+
+# Per-account mode when it was asked for, or when the installer saved it.
+if [[ "$force_global" -eq 0 && -z "$user_uid" && -r "$MODE_FILE" ]] \
+   && [[ "$(tr -d '[:space:]' < "$MODE_FILE" 2>/dev/null)" == user ]]; then
+    user_uid=$(tr -dc '0-9' < "$UID_FILE" 2>/dev/null || true)
+fi
+if [[ -n "$user_uid" && ! "$user_uid" =~ ^[0-9]+$ ]]; then
+    say "error: --user needs a numeric uid (got '$user_uid')" >&2
+    exit 1
+fi
+user_mode=0
+[[ -n "$user_uid" ]] && user_mode=1
 
 # Load one patch file into LABEL/KIND/TITLE/BUNDLE/EXEC/SCOPES/SIMPLE/DETAIL.
 # The variables are cleared first so a short file cannot inherit the previous
@@ -157,10 +198,175 @@ if [[ "$list" -eq 1 ]]; then
     exit 0
 fi
 
-JOB_PAIRS="$(job_pairs "$scope")"
-
 debug() { # magenta, stderr, always exits 0 so the caller's status is unaffected
     [[ "$debug_enabled" -eq 1 ]] && printf '\033[35m[debug]\033[0m %s\n' "$*" >&2
+    return 0
+}
+
+# Every APFS volume that carries a role, as "device<TAB>role,role". The plist
+# form is parsed because its keys and role names are not translated and do not
+# move between macOS releases, unlike the printed columns. `plutil -p` sorts
+# keys, so APFSVolumeUUID always starts a volume block and DeviceIdentifier and
+# Roles follow it.
+apfs_volumes() {   # path to `diskutil apfs list -plist` output
+    /usr/bin/plutil -p "$1" 2>/dev/null | awk '
+        /"APFSVolumeUUID" =>/ {
+            if (uuid != "") print dev "\t" roles
+            uuid = $0; dev = ""; roles = ""; next
+        }
+        uuid != "" && /"DeviceIdentifier" =>/ {
+            s = $0; sub(/.*=> "/, "", s); sub(/".*/, "", s); dev = s; next
+        }
+        uuid != "" && /"Roles" => \[/ { inroles = 1; next }
+        inroles && /\]/ { inroles = 0; next }
+        inroles {
+            s = $0; sub(/.*=> "/, "", s); sub(/".*/, "", s)
+            if (s != "") roles = (roles == "" ? s : roles "," s)
+            next
+        }
+        END { if (uuid != "") print dev "\t" roles }
+    '
+}
+
+# The System volume this Mac booted from. "/" is a snapshot of exactly the
+# volume that has to be resealed (/dev/disk3s1s1 boots from disk3s1), so its
+# parent device is the answer even when a second macOS install or a bootable
+# backup is listed first. If that cannot be established, stop: sealing another
+# install would change which macOS this Mac boots.
+resolve_system_volume() {
+    local dir list info cands boot parent n
+    dir=$(mktemp -d) || { say "error: mktemp failed" >&2; return 1; }
+    list="$dir/apfs.plist"
+    info="$dir/root.plist"
+    if ! diskutil apfs list -plist > "$list" 2>/dev/null || [[ ! -s "$list" ]]; then
+        rm -rf "$dir"
+        say "error: could not read 'diskutil apfs list -plist'" >&2
+        return 1
+    fi
+    diskutil info -plist / > "$info" 2>/dev/null || true
+    boot=$("$PB" -c "Print :DeviceIdentifier" "$info" 2>/dev/null || true)
+    boot=${boot#/dev/}
+    cands=$(apfs_volumes "$list" | awk -F'\t' '{
+        n = split($2, role, ",")
+        for (i = 1; i <= n; i++) if (role[i] == "System") { print $1; next }
+    }')
+    rm -rf "$dir"
+    debug "booted root device: '${boot:-<unknown>}'"
+    debug "APFS System volumes: [$(echo $cands)]"
+    if [[ -z "$cands" ]]; then
+        say "error: no APFS volume on this Mac has the System role" >&2
+        return 1
+    fi
+    n=$(printf '%s\n' "$cands" | grep -c .)
+    parent=""
+    case "$boot" in
+        *s[0-9]*) parent="${boot%s[0-9]*}" ;;   # disk3s1s1 -> disk3s1
+    esac
+    if [[ -n "$boot" ]] && printf '%s\n' "$cands" | grep -qxF -- "$boot"; then
+        printf '%s\n' "$boot"
+    elif [[ -n "$parent" ]] && printf '%s\n' "$cands" | grep -qxF -- "$parent"; then
+        printf '%s\n' "$parent"
+    elif [[ "$n" -eq 1 ]]; then
+        printf '%s\n' "$cands"
+    else
+        say "error: this Mac boots from '${boot:-an unknown device}', which is not one of its System volumes:" >&2
+        printf '       %s\n' $cands >&2
+        say "       not guessing -- sealing the wrong one would change which macOS boots" >&2
+        return 1
+    fi
+}
+
+# --print-volume: the volume the patch would reseal, read-only and root-free.
+if [[ "$print_volume" -eq 1 ]]; then
+    chosen=$(resolve_system_volume) || exit 1
+    printf '%s\n' "$chosen"
+    exit 0
+fi
+
+# --audit: jobs that run one of this catalogue's binaries under another label.
+# A macOS release can rename a job; without this, that job would be patched
+# nowhere and --check would still call the Mac done. One grep over every launchd
+# plist, then only the hits are read, so it stays fast.
+if [[ "$audit" -eq 1 ]]; then
+    [[ ${#PATCH_FILES[@]} -gt 0 ]] || no_patches
+    execs=()
+    grep_args=()
+    known=" "
+    for f in "${PATCH_FILES[@]}"; do
+        load_patch "$f"
+        known="$known$LABEL "
+        if [[ -n "$EXEC" ]]; then
+            execs+=("$EXEC")
+            grep_args+=(-e "$EXEC")
+        fi
+    done
+    [[ ${#execs[@]} -gt 0 ]] || exit 0
+    found=0
+    while IFS= read -r file; do
+        [[ -n "$file" ]] || continue
+        label=$(basename "$file" .plist)
+        case "$known" in *" $label "*) continue ;; esac
+        prog=$("$PB" -c "Print :Program" "$file" 2>/dev/null || true)
+        [[ -n "$prog" ]] || prog=$("$PB" -c "Print :BundleProgram" "$file" 2>/dev/null || true)
+        [[ -n "$prog" ]] || prog=$("$PB" -c "Print :ProgramArguments:0" "$file" 2>/dev/null || true)
+        for e in "${execs[@]}"; do
+            if [[ "$prog" == "$e" ]]; then
+                printf '%s\t%s\n' "$label" "$e"
+                found=$((found + 1))
+                break
+            fi
+        done
+    done < <(grep -laF "${grep_args[@]}" "$AGENT_DIR"/*.plist "$DAEMON_DIR"/*.plist 2>/dev/null || true)
+    [[ "$found" -eq 0 ]] || exit 1
+    exit 0
+fi
+
+JOB_PAIRS="$(job_pairs "$scope")"
+
+# Per-account mode uses launchd's own override store: one "disabled" or
+# "enabled" per label per GUI domain, independent of the plist. That is the only
+# per-account lever macOS has. Daemons live in the system domain and are shared,
+# so they are left alone here rather than switched off for every account.
+user_override_state() {   # uid -> "label<TAB>disabled|enabled"
+    launchctl print-disabled "gui/$1" 2>/dev/null | awk -F' => ' '
+        /=>/ {
+            l = $1; gsub(/^[ \t"]+|[ \t"]+$/, "", l)
+            s = $2; gsub(/[ \t]+$/, "", s)
+            if (l != "" && s != "") print l "\t" s
+        }'
+}
+user_is_disabled() {   # uid label
+    [[ "$(user_override_state "$1" | awk -F'\t' -v l="$2" '$1 == l { print $2; exit }')" == disabled ]]
+}
+user_agents() {   # per-session jobs in scope that this Mac actually has
+    local kind label
+    while read -r kind label; do
+        [[ "$kind" == agent ]] || continue
+        [[ -f "$AGENT_DIR/$label.plist" ]] && printf '%s\n' "$label"
+    done <<<"$JOB_PAIRS"
+}
+user_daemons() {   # shared daemons the scope would have covered
+    local kind label n=0
+    while read -r kind label; do
+        [[ "$kind" == daemon ]] || continue
+        [[ -f "$DAEMON_DIR/$label.plist" ]] && n=$((n + 1))
+    done <<<"$JOB_PAIRS"
+    printf '%s' "$n"
+}
+user_all_disabled() {
+    local label
+    while read -r label; do
+        [[ -n "$label" ]] || continue
+        user_is_disabled "$user_uid" "$label" || return 1
+    done < <(user_agents)
+    return 0
+}
+user_all_enabled() {
+    local label
+    while read -r label; do
+        [[ -n "$label" ]] || continue
+        user_is_disabled "$user_uid" "$label" && return 1
+    done < <(user_agents)
     return 0
 }
 
@@ -192,7 +398,7 @@ snapshot_orig() {
     : > "$ORIG_FILE" 2>/dev/null || return 0
     for job in $(jobs); do
         label=$(basename "$job" .plist)
-        value=$("$PB" -c "Print :Disabled" "/System/Library/$job.plist" 2>/dev/null || echo unset)
+        value=$("$PB" -c "Print :Disabled" "$SYS_LIBRARY/$job.plist" 2>/dev/null || echo unset)
         case "$value" in true|false) ;; *) value=unset ;; esac
         [[ "$value" == true && "$prior" -eq 1 ]] && value=unset
         printf '%s\t%s\n' "$label" "$value" >> "$ORIG_FILE"
@@ -254,7 +460,10 @@ jobs_needing() {   # root mode(enable|patch) jobs...
     local root="$1" mode="$2" job label file value
     shift 2
     for job in "$@"; do
-        file="${root}/System/Library/$job.plist"
+        # root="" is this Mac's running tree, which MSTR_SYSTEM_LIBRARY can move
+        # for tests; a mount root is a volume, whose path always starts at
+        # /System/Library.
+        if [[ -n "$root" ]]; then file="$root/System/Library/$job.plist"; else file="$SYS_LIBRARY/$job.plist"; fi
         [[ -f "$file" ]] || continue
         label=$(basename "$job" .plist)
         value=$("$PB" -c "Print :Disabled" "$file" 2>/dev/null || echo unset)
@@ -269,16 +478,22 @@ jobs_needing() {   # root mode(enable|patch) jobs...
 present=$(jobs)
 debug "jobs present [$scope]: [$(echo $present)]"
 if [[ -z "$present" ]]; then
-    say "error: no jobs found for scope '$scope' in /System/Library" >&2
+    say "error: no jobs found for scope '$scope' in $SYS_LIBRARY" >&2
     exit 1
 fi
 for job in $present; do
-    debug "$job -> Disabled=$("$PB" -c "Print :Disabled" "/System/Library/$job.plist" 2>/dev/null || echo '<unset>')"
+    debug "$job -> Disabled=$("$PB" -c "Print :Disabled" "$SYS_LIBRARY/$job.plist" 2>/dev/null || echo '<unset>')"
 done
 
 # --restore-plan: what --enable would do to each job, from the recorded original
 # state. Read-only and root-free, so it can be inspected (and tested) safely.
 if [[ "$restore_plan" -eq 1 ]]; then
+    if [[ "$user_mode" -eq 1 ]]; then
+        while read -r label; do
+            [[ -n "$label" ]] && printf '%s\tenable\n' "$label"
+        done < <(user_agents)
+        exit 0
+    fi
     for job in $present; do
         label=$(basename "$job" .plist)
         if [[ "$(orig_for "$label")" == true ]]; then
@@ -301,13 +516,80 @@ if [[ "$status" -eq 1 ]]; then
         [[ "$KIND" == daemon ]] && plist="$DAEMON_DIR/$LABEL.plist"
         p=1; [[ -f "$plist" ]] || p=0
         dis=0
-        [[ "$("$PB" -c "Print :Disabled" "$plist" 2>/dev/null)" == "true" ]] && dis=1
+        if [[ "$user_mode" -eq 1 ]]; then
+            [[ "$KIND" == agent ]] && user_is_disabled "$user_uid" "$LABEL" && dis=1
+        elif [[ "$("$PB" -c "Print :Disabled" "$plist" 2>/dev/null)" == "true" ]]; then
+            dis=1
+        fi
         inplan=0
         case " $plan_names " in *" $LABEL "*) inplan=1 ;; esac
         printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
             "$KIND" "$LABEL" "$TITLE" "$BUNDLE" "$EXEC" "$SCOPES" \
             "$SIMPLE" "$DETAIL" "$p" "$dis" "$inplan"
     done
+    exit 0
+fi
+
+# Per-account mode: launchd overrides in gui/<uid>. Nothing on the System volume
+# is touched, so there is no snapshot and no reboot. The shared daemons stay on.
+if [[ "$user_mode" -eq 1 ]]; then
+    user_labels=$(user_agents)
+    if [[ -z "$user_labels" ]]; then
+        say "error: no per-session services found for scope '$scope'" >&2
+        exit 1
+    fi
+    user_count=$(printf '%s\n' "$user_labels" | grep -c .)
+    if [[ "$check" -eq 1 ]]; then
+        # --enable --check asks "is there still something to re-enable?", the
+        # same question the uninstaller asks of the global mode.
+        if [[ "$enable" -eq 1 ]]; then
+            user_all_enabled && exit 0
+            exit 1
+        fi
+        user_all_disabled && exit 0
+        exit 1
+    fi
+    if [[ "$enable" -eq 1 ]]; then
+        while read -r label; do
+            [[ -n "$label" ]] || continue
+            launchctl enable "gui/$user_uid/$label" >/dev/null 2>&1 || true
+            launchctl bootstrap "gui/$user_uid" "$AGENT_DIR/$label.plist" >/dev/null 2>&1 || true
+        done <<<"$user_labels"
+        if user_all_enabled; then
+            say "re-enabled $user_count per-session service(s) for gui/$user_uid [$scope]"
+            write_state 0
+            exit 0
+        fi
+        say "error: launchd still has services disabled for gui/$user_uid" >&2
+        exit 1
+    fi
+    if paused_now; then
+        say "paused until $(date -r "$(pause_until)" '+%Y-%m-%d %H:%M'); leaving them enabled for gui/$user_uid [$scope]"
+        exit 0
+    fi
+    if user_all_disabled; then
+        say "already off for gui/$user_uid [$scope]; nothing to do"
+        write_state 0
+        exit 0
+    fi
+    while read -r label; do
+        [[ -n "$label" ]] || continue
+        if ! launchctl disable "gui/$user_uid/$label" >/dev/null 2>&1; then
+            say "error: launchd would not disable $label for gui/$user_uid" >&2
+            exit 1
+        fi
+        launchctl bootout "gui/$user_uid/$label" >/dev/null 2>&1 || true
+        if ! user_is_disabled "$user_uid" "$label"; then
+            say "error: $label still reads enabled for gui/$user_uid" >&2
+            exit 1
+        fi
+    done <<<"$user_labels"
+    write_state 0
+    say "switched off $user_count per-session service(s) for gui/$user_uid [$scope]"
+    shared=$(user_daemons)
+    if [[ "$shared" -gt 0 ]]; then
+        say "       $shared shared system daemon(s) left running: they cannot be per-account"
+    fi
     exit 0
 fi
 
@@ -345,17 +627,11 @@ fi
 [[ "$enable" -eq 0 ]] && snapshot_orig
 rotate_log
 
-# System volume by APFS role -- never a fixed diskNsM, which shifts between boots.
-SYSTEM_DEV=$(diskutil apfs list 2>/dev/null | awk '
-    /APFS Volume Disk \(Role\)/ && /\(System\)/ {
-        for (i = 1; i <= NF; i++) if ($i ~ /^disk[0-9]+s[0-9]+$/) { print $i; exit }
-    }')
-debug "resolved System volume: '${SYSTEM_DEV:-<none>}'"
-debug "role lines: $(diskutil apfs list 2>/dev/null | grep -E 'APFS Volume Disk \(Role\)' | tr '\n' ';')"
-if [[ -z "$SYSTEM_DEV" ]]; then
-    say "error: could not find the (System) volume in 'diskutil apfs list'" >&2
-    exit 1
-fi
+# The volume that has to be resealed, matched to the booted root device. A
+# fixed diskNsM shifts between boots, and the first (System) volume in the list
+# can belong to another macOS install.
+SYSTEM_DEV=$(resolve_system_volume) || exit 1
+debug "resolved System volume: '$SYSTEM_DEV'"
 
 MNT=$(mktemp -d) || { say "error: mktemp failed" >&2; exit 1; }
 debug "mountpoint: $MNT"
@@ -436,14 +712,30 @@ sync
 # works on both Intel and Apple Silicon (--folder is external-disk-only on Apple
 # Silicon, so it is never used). --bootefi is harmless where it does not apply,
 # but older Apple Silicon builds reject it, so retry with --setBoot.
-debug "bless --mount $MNT --bootefi --create-snapshot"
-if ! bless --mount "$MNT" --bootefi --create-snapshot; then
+# --mount is the form that works on both Intel and Apple Silicon. --bootefi is
+# harmless where it does not apply but older Apple Silicon builds reject it,
+# --setBoot is the Intel spelling, and a plain --create-snapshot is the last
+# resort, so a macOS that changes either flag still gets its snapshot.
+snaps_before=$(diskutil apfs listSnapshots "$SYSTEM_DEV" 2>/dev/null | grep -c . || true)
+seal_snapshot() {
+    debug "bless --mount $MNT --bootefi --create-snapshot"
+    bless --mount "$MNT" --bootefi --create-snapshot && return 0
     say "bless --bootefi failed; retrying with --setBoot"
     debug "bless --mount $MNT --setBoot --create-snapshot"
-    if ! bless --mount "$MNT" --setBoot --create-snapshot; then
-        say "error: could not seal a new snapshot -- Authenticated Root must be disabled" >&2
-        exit 1
-    fi
+    bless --mount "$MNT" --setBoot --create-snapshot && return 0
+    say "bless --setBoot failed; retrying with a plain --create-snapshot"
+    debug "bless --mount $MNT --create-snapshot"
+    bless --mount "$MNT" --create-snapshot && return 0
+    return 1
+}
+if ! seal_snapshot; then
+    say "error: could not seal a new snapshot -- Authenticated Root must be disabled" >&2
+    exit 1
+fi
+snaps_after=$(diskutil apfs listSnapshots "$SYSTEM_DEV" 2>/dev/null | grep -c . || true)
+if [[ "${snaps_before:-0}" -gt 0 && "${snaps_after:-0}" -gt 0 ]] \
+   && [[ "$snaps_after" -le "$snaps_before" ]]; then
+    say "warning: bless reported success but no new snapshot appeared on $SYSTEM_DEV" >&2
 fi
 debug "snapshots on $SYSTEM_DEV: $(diskutil apfs listSnapshots "$SYSTEM_DEV" 2>&1 | tr '\n' ';')"
 

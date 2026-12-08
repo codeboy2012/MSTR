@@ -26,10 +26,12 @@ PREFS="${MSTR_PREFS:-/Library/Preferences}"
 
 scope=""
 out=""
+user=""
 for arg in "$@"; do
     case "$arg" in
         --scope=*) scope=${arg#--scope=} ;;
         --out=*)   out=${arg#--out=} ;;
+        --user=*)  user=${arg#--user=} ;;
         *)
             echo "mstr-tui: unknown option '$arg'" >&2
             exit 1
@@ -46,6 +48,15 @@ if [[ ! -f "$LIB" ]]; then
     exit 1
 fi
 
+# Per-account mode comes from the installed state unless install.sh passed it in.
+if [[ -z "$user" && -r "$PREFS/com.disable-screentime.mode" ]] \
+   && [[ "$(tr -d '[:space:]' < "$PREFS/com.disable-screentime.mode" 2>/dev/null)" == user ]] \
+   && [[ -r "$PREFS/com.disable-screentime.uid" ]]; then
+    user=$(tr -dc '0-9' < "$PREFS/com.disable-screentime.uid" 2>/dev/null || true)
+fi
+lib_user=""
+[[ -n "$user" ]] && lib_user="--user=$user"
+
 # One row per patch file, with this Mac's state, all from the patch script.
 KIND=(); LABEL=(); TITLE=(); BUNDLE=(); EXEC=(); SCOPES=(); SIMPLE=(); DETAIL=()
 PRESENT=(); DISABLED=(); INPLAN=(); SEL=()
@@ -54,7 +65,7 @@ while IFS=$'\t' read -r k l t b e s sp dt p d i; do
     KIND+=("$k"); LABEL+=("$l"); TITLE+=("$t"); BUNDLE+=("$b"); EXEC+=("$e")
     SCOPES+=("$s"); SIMPLE+=("$sp"); DETAIL+=("$dt")
     PRESENT+=("$p"); DISABLED+=("$d"); INPLAN+=("$i"); SEL+=("$i")
-done < <(bash "$LIB" --status ${scope:+--scope="$scope"} 2>/dev/null)
+done < <(bash "$LIB" --status ${scope:+--scope="$scope"} $lib_user 2>/dev/null)
 
 N=${#LABEL[@]}
 if [[ "$N" -eq 0 ]]; then
@@ -64,7 +75,7 @@ fi
 
 # A sealed snapshot is only real after a reboot: say so while it is still owed.
 pending=0
-if [[ -r "$PREFS/com.disable-screentime.state" ]] \
+if [[ -z "$user" && -r "$PREFS/com.disable-screentime.state" ]] \
    && grep -q '^pending=1' "$PREFS/com.disable-screentime.state" 2>/dev/null; then
     bash "$LIB" --check ${scope:+--scope="$scope"} >/dev/null 2>&1 || pending=1
 fi
@@ -174,6 +185,9 @@ draw() {
     printf '\033[2m%s\033[0m\n' "$dashes"
     printf ' Plan: \033[1m%s\033[0m of %s services  ·  %s already off  ·  scope: %s' \
         "$plan_n" "$N" "$on_n" "${scope:-saved}"
+    if [[ -n "$user" ]]; then
+        printf '  ·  \033[36mthis account only\033[0m'
+    fi
     if [[ "$pending" -eq 1 ]]; then
         printf '  ·  \033[33mreboot pending\033[0m'
     fi

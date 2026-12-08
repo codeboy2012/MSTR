@@ -12,6 +12,7 @@
 #   sudo mstr pause 2h     re-enable everything now, re-apply automatically at
 #                          the expiry (30m, 2h, 1d, 90s)
 #   sudo mstr resume       end a pause early
+#   mstr ios               write the iPhone/iPad profile to ~/Desktop
 #   mstr --log             last lines of the boot daemon log and its state
 #
 # Exit codes: 0 = done, 1 = error (including "needs root").
@@ -23,6 +24,8 @@ SCOPE_FILE="$PREFS/com.disable-screentime.scope"
 JOBS_FILE="$PREFS/com.disable-screentime.jobs"
 STATE_FILE="$PREFS/com.disable-screentime.state"
 PAUSE_FILE="$PREFS/com.disable-screentime.pause"
+MODE_FILE="$PREFS/com.disable-screentime.mode"
+UID_FILE="$PREFS/com.disable-screentime.uid"
 RESUME_LABEL=com.disable-screentime.resume
 # MSTR_LAUNCHDAEMONS moves the expiry job, so tests/ can exercise the whole
 # path without writing into the real /Library.
@@ -34,6 +37,7 @@ LOG_FILE=/var/log/disable-screentime.log
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB=/Library/Scripts/disable-screentime.sh
 TUI=/Library/Scripts/mstr-tui.sh
+IOS=/Library/Scripts/mstr-ios.sh
 # Run straight from a clone (bin/mstr) and that clone's files are used, so the
 # command behaves like the code next to it. Installed at /usr/local/bin/mstr,
 # ../lib does not exist and the /Library copies are used.
@@ -42,6 +46,9 @@ if [[ -f "$HERE/../lib/disable-screentime.sh" ]]; then
 fi
 if [[ -f "$HERE/../lib/mstr-tui.sh" ]]; then
     TUI="$(cd "$HERE/.." && pwd)/lib/mstr-tui.sh"
+fi
+if [[ -f "$HERE/../lib/mstr-ios.sh" ]]; then
+    IOS="$(cd "$HERE/.." && pwd)/lib/mstr-ios.sh"
 fi
 # The expiry job has to call a path that still exists at that minute: this copy
 # of the command when it is not the installed one, so a pause started from a
@@ -65,6 +72,8 @@ mstr -- see and control what MSTR has switched off.
   sudo mstr pause 2h       re-enable everything for 2h, then re-apply itself
   mstr pause 2h --dry-run  show what that would do, change nothing
   sudo mstr resume         end a pause early
+  mstr ios                 write the iPhone/iPad profile, ready to AirDrop
+  mstr ios --out=FILE      write it somewhere else
   mstr --log               boot daemon log and state
   mstr --list-jobs         every service, its scopes and what it is
   mstr --help              this text
@@ -86,6 +95,27 @@ saved_scope() {
     esac
 }
 
+saved_mode() {
+    local s=""
+    [[ -r "$MODE_FILE" ]] && s=$(tr -d '[:space:]' < "$MODE_FILE" 2>/dev/null || true)
+    printf '%s' "$s"
+}
+
+saved_uid() {
+    local u=""
+    [[ -r "$UID_FILE" ]] && u=$(tr -dc '0-9' < "$UID_FILE" 2>/dev/null || true)
+    printf '%s' "$u"
+}
+
+# Per-account mode acts through gui/<uid> overrides; without this every command
+# here would fall back to the system-wide sealed patch.
+user_arg() {
+    local m u
+    m=$(saved_mode)
+    u=$(saved_uid)
+    [[ "$m" == user && -n "$u" ]] && printf '%s' "--user=$u"
+}
+
 duration_seconds() {
     local d="${1:-}"
     case "$d" in
@@ -105,14 +135,20 @@ write_pref() {   # value file
 
 show_log() {
     local state
-    state=$(launchctl print "system/$DAEMON_LABEL" 2>/dev/null \
-        | awk -F' = ' '/last exit code/ { print "last exit " $2; exit }')
-    dim "daemon ${state:-not loaded}"
-    if [[ -f "$LOG_FILE" ]]; then
-        dim "$LOG_FILE (last 25 lines)"
-        tail -n 25 "$LOG_FILE"
+    if [[ "$(saved_mode)" == user ]]; then
+        dim "per-account mode for uid $(saved_uid): no boot daemon, no MSTR log file"
+        dim "the login agent logs to the unified log; read it with:"
+        dim "  log show --last 1h --predicate 'process == \"disable-screentime-login.sh\"'"
     else
-        dim "no log at $LOG_FILE yet"
+        state=$(launchctl print "system/$DAEMON_LABEL" 2>/dev/null \
+            | awk -F' = ' '/last exit code/ { print "last exit " $2; exit }')
+        dim "daemon ${state:-not loaded}"
+        if [[ -f "$LOG_FILE" ]]; then
+            dim "$LOG_FILE (last 25 lines)"
+            tail -n 25 "$LOG_FILE"
+        else
+            dim "no log at $LOG_FILE yet"
+        fi
     fi
     if [[ -f "$STATE_FILE" ]]; then
         dim "$(sed 's/^/  /' "$STATE_FILE")"
@@ -125,7 +161,7 @@ show_log() {
 
 do_apply() {
     need_root apply
-    local jobs="" scope="" label
+    local jobs="" scope="" label uarg
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --jobs=*)  jobs=${1#--jobs=} ;;
@@ -151,7 +187,8 @@ do_apply() {
         scope=custom
     fi
     [[ -n "$scope" ]] || scope=$(saved_scope)
-    bash "$LIB" --scope="$scope"
+    uarg=$(user_arg)
+    bash "$LIB" ${uarg:+"$uarg"} --scope="$scope"
 }
 
 resume_plist() {   # end -- (re)load the one-shot job that runs `resume --if-due`
@@ -207,7 +244,7 @@ PLIST
 }
 
 do_pause() {
-    local secs end scope dry=0 arg
+    local secs end scope dry=0 arg uarg
     for arg in "$@"; do [[ "$arg" == "--dry-run" ]] && dry=1; done
     [[ "${1:-}" == "--dry-run" ]] && shift
     secs=$(duration_seconds "${1:-}") || secs=""
@@ -218,15 +255,17 @@ do_pause() {
     end=$(( $(date +%s) + secs ))
     scope=$(saved_scope)
     if [[ "$dry" -eq 1 ]]; then
+        uarg=$(user_arg)
         dim "would pause until $(date -r "$end" '+%Y-%m-%d %H:%M') (scope: $scope)"
-        dim "would run: bash $LIB --enable --scope=$scope"
+        dim "would run: bash $LIB $uarg --enable --scope=$scope"
         dim "would schedule: $RESUME_PLIST for $(date -r "$(( (end / 60 + 1) * 60 ))" '+%Y-%m-%d %H:%M')"
         exit 0
     fi
     need_root pause
     write_pref "$end" "$PAUSE_FILE"
     green "Paused until $(date -r "$end" '+%Y-%m-%d %H:%M') -- re-enabling [$scope] now"
-    if ! bash "$LIB" --enable --scope="$scope"; then
+    uarg=$(user_arg)
+    if ! bash "$LIB" ${uarg:+"$uarg"} --enable --scope="$scope"; then
         # Nothing was paused: drop the stamp so the boot daemon patches again
         # instead of treating a failed run as a pause that never ends.
         rm -f "$PAUSE_FILE"
@@ -240,13 +279,18 @@ do_pause() {
         exit 1
     fi
     echo
-    dim "MSTR re-applies itself at the expiry (job $RESUME_LABEL), and the boot"
-    dim "daemon respects the pause. End it early with: sudo mstr resume"
+    if [[ "$(saved_mode)" == user ]]; then
+        dim "MSTR re-applies itself at the expiry (job $RESUME_LABEL); the login"
+        dim "agent respects the pause. End it early with: sudo mstr resume"
+    else
+        dim "MSTR re-applies itself at the expiry (job $RESUME_LABEL), and the boot"
+        dim "daemon respects the pause. End it early with: sudo mstr resume"
+    fi
 }
 
 do_resume() {
     need_root resume
-    local if_due=0 end now scope
+    local if_due=0 end now scope uarg
     [[ "${1:-}" == "--if-due" ]] && if_due=1
     end=$(tr -dc '0-9' < "$PAUSE_FILE" 2>/dev/null || true)
     now=$(date +%s)
@@ -260,7 +304,8 @@ do_resume() {
     rm -f "$RESUME_PLIST" "$PAUSE_FILE"
     scope=$(saved_scope)
     green "Resuming -- applying [$scope]"
-    bash "$LIB" --scope="$scope"
+    uarg=$(user_arg)
+    bash "$LIB" ${uarg:+"$uarg"} --scope="$scope"
 }
 
 case "${1:-}" in
@@ -276,6 +321,14 @@ case "${1:-}" in
     --list-jobs|list)
         bash "$LIB" --list | awk -F'\t' 'BEGIN { printf "%-7s %-34s %-30s %s\n", "KIND", "LABEL", "SCOPES", "WHAT IT IS" }
                                        { printf "%-7s %-34s %-30s %s\n", $1, $2, $3, $4 }'
+        ;;
+    ios)
+        shift
+        if [[ ! -f "$IOS" ]]; then
+            red "the profile generator is missing: $IOS (run install.sh again)"
+            exit 1
+        fi
+        exec bash "$IOS" "$@"
         ;;
     apply)
         shift
