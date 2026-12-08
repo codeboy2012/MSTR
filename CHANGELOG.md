@@ -4,6 +4,16 @@ Tags match `install.sh --version` (installer version and commit). `install.sh --
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible.
 
+## v1.8.3 — 2026-12-08
+
+### Fixed
+
+- The parent-managed note said the profile loses to iCloud on a child/teen
+  account. It does not: supervision and the profile hold there like anywhere
+  else, and Screen Time stays off. What the family group changes is removal —
+  without the profile the organizer's settings come back from iCloud within
+  minutes, so only the organizer can turn Screen Time off for that member.
+
 ## v1.8.2 — 2026-12-08
 
 ### Changed

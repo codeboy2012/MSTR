@@ -72,7 +72,7 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-VERSION="1.8.2"
+VERSION="1.8.3"
 # safe.directory only for this one path: as root, git otherwise refuses a
 # user-owned repo with "dubious ownership" and the stamp would read "unknown".
 COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"

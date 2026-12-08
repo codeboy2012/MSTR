@@ -136,9 +136,9 @@ caveat() {
     plain "  fails with \"unsupported_url\". Skip Setup marks setup finished, so that"
     plain "  request is never made."
     echo
-    plain "  On a child/teen account a parent manages, their Screen Time settings come"
-    plain "  back from iCloud within minutes, profile or not: only the organizer can"
-    plain "  turn it off for that member."
+    plain "  Works on a child/teen account a parent manages too. But take the profile"
+    plain "  off there and the family's Screen Time settings come back from iCloud"
+    plain "  within minutes: only the organizer can turn it off for that member."
 }
 
 if [[ "$print_only" -eq 1 ]]; then

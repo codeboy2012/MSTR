@@ -354,14 +354,17 @@ Time passcode) from Settings or the family organizer's device.
 
 ### If a parent manages this account
 
-On an Apple Account that is not managed, supervision and this profile stay put.
-On a **child/teen account in a Family group**, the organizer's Screen Time
-settings live in iCloud: iOS re-applies them a couple of minutes after they are
-changed locally, so the profile comes off and the limits come back. That is the
-same cloud enforcement described in [Sign Out and the
-cloud](#sign-out-and-the-cloud) — only the organizer turning Screen Time off for
-that member (Family Sharing → member → Screen Time → Turn Off Screen Time), or
-removing the device from the account, changes it for good.
+It works there too. Supervision and the profile hold on a **child/teen account
+in a Family group** just as on any other account, and Screen Time stays off
+once the profile is installed.
+
+What does not hold is taking the profile off and expecting the phone to stay off
+Screen Time: the organizer's settings live in iCloud, so iOS re-applies them
+within a couple of minutes and the limits come back. To have it off without the
+profile, the organizer does it for that member — Family Sharing → member →
+Screen Time → Turn Off Screen Time — or the device leaves the account. That is
+the same cloud enforcement as [Sign Out and the
+cloud](#sign-out-and-the-cloud).
 
 ### If iOS says the Screen Time passcode is wrong
 
