@@ -54,7 +54,7 @@ fi
 section "catalogue"
 rows=$("$SH" lib/disable-screentime.sh --list)
 n=$(printf '%s\n' "$rows" | grep -c .)
-[[ "$n" -eq 14 ]] && ok "--list has 14 services" || bad "--list has $n services, want 14"
+[[ "$n" -eq 15 ]] && ok "--list has 15 services" || bad "--list has $n services, want 15"
 badcols=$(printf '%s\n' "$rows" | awk -F'\t' 'NF != 4 { c++ } END { print c + 0 }')
 [[ "$badcols" -eq 0 ]] && ok "--list rows have 4 fields" || bad "--list has $badcols rows with wrong field count"
 
@@ -62,7 +62,7 @@ count_scope() {
     "$SH" lib/disable-screentime.sh --list \
         | awk -F'\t' -v s="$1" '{ n = split($3, a, " "); for (i = 1; i <= n; i++) if (a[i] == s) c++ } END { print c + 0 }'
 }
-for want in "screentime 5" "family 8" "signout 1" "all 11" "everything 14"; do
+for want in "screentime 6" "family 8" "signout 1" "all 12" "everything 15"; do
     set -- $want
     got=$(count_scope "$1")
     [[ "$got" -eq "$2" ]] && ok "scope $1 = $2 services" || bad "scope $1 = $got services, want $2"
@@ -72,7 +72,7 @@ done
 section "status"
 status=$("$SH" lib/disable-screentime.sh --status)
 rows=$(printf '%s\n' "$status" | grep -c .)
-[[ "$rows" -eq 14 ]] && ok "--status has 14 rows" || bad "--status has $rows rows, want 14"
+[[ "$rows" -eq 15 ]] && ok "--status has 15 rows" || bad "--status has $rows rows, want 15"
 badcols=$(printf '%s\n' "$status" | awk -F'\t' 'NF != 11 { c++ } END { print c + 0 }')
 [[ "$badcols" -eq 0 ]] && ok "--status rows have 11 fields" || bad "--status has $badcols rows with wrong field count"
 printf '%s\n' "$status" | awk -F'\t' '$2 == "com.apple.familycircled" && $10 ~ /^[01]$/ { found = 1 } END { exit !found }' \
@@ -94,7 +94,7 @@ printf '%s\n' "$plan" | grep -Fqx 'com.apple.ScreenTimeSettingsAgent	enable' \
     && ok "restore-plan re-enables a job MSTR patched" \
     || bad "restore-plan did not mark a patched job for re-enable"
 n=$(printf '%s\n' "$plan" | grep -c .)
-[[ "$n" -eq 11 ]] && ok "restore-plan covers the whole scope" || bad "restore-plan printed $n rows, want 11"
+[[ "$n" -eq 12 ]] && ok "restore-plan covers the whole scope" || bad "restore-plan printed $n rows, want 12"
 
 MSTR_PREFS="$TMP/prefs-empty" "$SH" install.sh --no-pull --check --scope=custom >/dev/null 2>&1
 [[ $? -eq 2 ]] && ok "install --check exits 2 for custom without a pick" \
@@ -312,7 +312,7 @@ fi
 # ---------------------------------------------------------------------------
 section "mstr command"
 n=$(bash bin/mstr --list-jobs | tail -n +2 | grep -c .)
-[[ "$n" -eq 14 ]] && ok "mstr --list-jobs lists 14 services" || bad "mstr --list-jobs listed $n"
+[[ "$n" -eq 15 ]] && ok "mstr --list-jobs lists 15 services" || bad "mstr --list-jobs listed $n"
 bash bin/mstr --help | grep -q 'mstr pause' && ok "mstr --help mentions pause" || bad "mstr --help incomplete"
 bash bin/mstr pause 2h >/dev/null 2>&1
 [[ $? -eq 1 ]] && ok "mstr pause refuses without root" || bad "mstr pause should refuse without root"

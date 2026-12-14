@@ -4,6 +4,20 @@ Tags match `install.sh --version` (installer version and commit). `install.sh --
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible.
 
+## v1.9.0 — 2026-12-14
+
+### Added
+
+- `com.apple.dmd` joins the catalogue: 15 services, and 12 in the default
+  choice. On macOS 26 the Screen Time app limit is no longer carried by the
+  agents alone — `dmd` is what hands the Time Limit window its policy. With every
+  agent off the limit still blocked apps, and the ignore / ask-for-more-time
+  button failed, because the agent that answers it was part of the same patch.
+  Switching `dmd` off as well leaves apps usable with Screen Time off.
+- A patch file can name the launchd file when it does not match the label
+  (`PLIST=com.apple.dmd.agent`). The catalogue, the recorded original state,
+  `--status`, per-account mode, `--restore-plan` and `--audit` all follow it.
+
 ## v1.8.3 — 2026-12-08
 
 ### Fixed

@@ -35,12 +35,13 @@ make_device() {   # dir -- creates dir/System/Library/Launch{Agents,Daemons}
     mkdir -p "$dir/System/Library/LaunchAgents" "$dir/System/Library/LaunchDaemons"
     for f in patches/*.patch; do
         (
+            PLIST=""
             # shellcheck disable=SC1090
             . "$f"
             if [[ "$KIND" == daemon ]]; then
-                out="$dir/System/Library/LaunchDaemons/$LABEL.plist"
+                out="$dir/System/Library/LaunchDaemons/${PLIST:-$LABEL}.plist"
             else
-                out="$dir/System/Library/LaunchAgents/$LABEL.plist"
+                out="$dir/System/Library/LaunchAgents/${PLIST:-$LABEL}.plist"
             fi
             cat > "$out" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -276,12 +277,12 @@ printf '\npatch and seal\n'
 new_device one
 write_root disk1s5s1
 out=$(run_patch one "$TMP/apfs-two.plist" --scope=all 2>&1); rc=$?
-[[ "$rc" -eq 0 ]] && grep -q 'patched 11 job(s)' <<<"$out" \
+[[ "$rc" -eq 0 ]] && grep -q 'patched 12 job(s)' <<<"$out" \
     && ok "patch runs against the simulated volume" \
     || bad "patch failed (exit $rc): $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
-[[ "$(count_disabled "$TMP/one-vol")" -eq 11 ]] \
-    && ok "the 11 jobs in scope are disabled on the volume" \
-    || bad "volume has $(count_disabled "$TMP/one-vol") disabled jobs, want 11"
+[[ "$(count_disabled "$TMP/one-vol")" -eq 12 ]] \
+    && ok "the 12 jobs in scope are disabled on the volume" \
+    || bad "volume has $(count_disabled "$TMP/one-vol") disabled jobs, want 12"
 [[ "$("$PB" -c 'Print :Disabled' "$TMP/one-vol/System/Library/LaunchDaemons/com.apple.remotemanagementd.plist" 2>/dev/null)" == true ]] \
     && ok "a daemon plist is patched as well as the agents" \
     || bad "daemon plist was not patched"
@@ -319,7 +320,7 @@ out=$(run_patch fresh "$TMP/apfs-two.plist" --scope=all --check >/dev/null 2>&1;
 printf '\nrestore\n'
 # ---------------------------------------------------------------------------
 out=$(run_patch one "$TMP/apfs-two.plist" --scope=all --enable 2>&1); rc=$?
-[[ "$rc" -eq 0 ]] && grep -q 're-enabled 11 job(s)' <<<"$out" \
+[[ "$rc" -eq 0 ]] && grep -q 're-enabled 12 job(s)' <<<"$out" \
     && ok "--enable runs against the simulated volume" \
     || bad "--enable failed (exit $rc): $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
 [[ "$(count_disabled "$TMP/one-vol")" -eq 0 ]] \
@@ -362,13 +363,13 @@ printf '\nper-account mode\n'
 # ---------------------------------------------------------------------------
 new_device um
 out=$(run_patch um "$TMP/apfs-one.plist" --user=501 --scope=screentime 2>&1); rc=$?
-# screentime is 4 session services + 1 shared daemon: only the four are per-account.
-[[ "$rc" -eq 0 ]] && grep -q 'switched off 4 per-session service(s) for gui/501' <<<"$out" \
+# screentime is 5 session services + 1 shared daemon: only the five are per-account.
+[[ "$rc" -eq 0 ]] && grep -q 'switched off 5 per-session service(s) for gui/501' <<<"$out" \
     && ok "per-account mode disables the in-scope session services" \
     || bad "per-account apply (exit $rc): $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
-[[ "$(ls "$TMP/launch-um" | wc -l | tr -d ' ')" -eq 4 ]] \
-    && ok "exactly four per-account overrides recorded" \
-    || bad "recorded $(ls "$TMP/launch-um" | wc -l | tr -d ' ') overrides, want 4"
+[[ "$(ls "$TMP/launch-um" | wc -l | tr -d ' ')" -eq 5 ]] \
+    && ok "exactly five per-account overrides recorded" \
+    || bad "recorded $(ls "$TMP/launch-um" | wc -l | tr -d ' ') overrides, want 5"
 [[ ! -e "$TMP/launch-um/com.apple.familycontrols" && ! -e "$TMP/launch-um/com.apple.remotemanagementd" ]] \
     && ok "the two shared daemons are left untouched" \
     || bad "per-account mode touched a shared daemon"
@@ -388,14 +389,14 @@ printf '%s\n' "$status" | awk -F'\t' '$2 == "com.apple.familycontrols" && $10 ==
     && ok "--status leaves the shared daemon out" || bad "--status marked the shared daemon disabled"
 
 plan=$(run_patch um "$TMP/apfs-one.plist" --user=501 --scope=all --restore-plan 2>/dev/null)
-[[ "$(printf '%s\n' "$plan" | grep -c .)" -eq 9 ]] \
-    && ok "restore-plan covers the 9 per-session services in scope" \
-    || bad "restore-plan printed $(printf '%s\n' "$plan" | grep -c .) rows, want 9"
+[[ "$(printf '%s\n' "$plan" | grep -c .)" -eq 10 ]] \
+    && ok "restore-plan covers the 10 per-session services in scope" \
+    || bad "restore-plan printed $(printf '%s\n' "$plan" | grep -c .) rows, want 10"
 
 out=$(run_patch um "$TMP/apfs-one.plist" --user=501 --scope=screentime --enable 2>&1); rc=$?
-[[ "$rc" -eq 0 ]] && grep -q 're-enabled 4 per-session service(s)' <<<"$out" \
+[[ "$rc" -eq 0 ]] && grep -q 're-enabled 5 per-session service(s)' <<<"$out" \
     && ok "per-account mode re-enables them" || bad "per-account enable (exit $rc)"
-[[ "$(grep -l enabled "$TMP/launch-um"/* 2>/dev/null | wc -l | tr -d ' ')" -eq 4 ]] \
+[[ "$(grep -l enabled "$TMP/launch-um"/* 2>/dev/null | wc -l | tr -d ' ')" -eq 5 ]] \
     && ok "re-enable flipped every override" || bad "not every override was re-enabled"
 chk=$(run_patch um "$TMP/apfs-one.plist" --user=501 --scope=screentime --enable --check >/dev/null 2>&1; echo $?)
 [[ "$chk" -eq 0 ]] && ok "--enable --check says nothing is left to enable" || bad "--enable --check exited $chk"

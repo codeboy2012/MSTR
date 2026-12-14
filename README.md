@@ -110,11 +110,11 @@ Exit codes: `0` applied, `1` still to do, `2` blocked by a prerequisite.
 
 | | Choice | Services | What it is for |
 |---|---|---|---|
-| 1 | **Screen Time + Family Controls** | 11 | The default: Screen Time, Family Controls and the management channel that carries modern restrictions |
+| 1 | **Screen Time + Family Controls** | 12 | The default: Screen Time, Family Controls and the management channel that carries modern restrictions |
 | 2 | **Family Controls only** | 8 | Leave the Screen Time dashboard alone, remove parental controls |
-| 3 | **Screen Time only** | 5 | Remove Screen Time, leave Family Controls |
+| 3 | **Screen Time only** | 6 | Remove Screen Time, leave Family Controls |
 | 4 | **Sign Out only** | 1 | Just Family Circle, to try to unblock Sign Out. Not offered on a child/teen account a parent manages — see below |
-| 5 | **Everything** | 14 | All of the above plus the three Ask to Buy services |
+| 5 | **Everything** | 15 | All of the above plus the three Ask to Buy services |
 | 6 | **Manual** | your pick | Choose individual services by number |
 
 With several accounts, per-account mode acts on the per-session services in that
@@ -143,6 +143,7 @@ Manual -- choose what to switch off. Everything else is left running.
    4) Family Controls enforcement (user) com.apple.FamilyControlsAgent      agent
    ...
   14) Ask to Buy service             com.apple.asktod                       agent
+  15) Screen Time limit policy       com.apple.dmd                         agent
 
   1,3,7-9   |   all   |   none
 Numbers [none]: 1,4,8
@@ -182,6 +183,7 @@ files, so there is no second list to drift.
 | 12 | [`com.apple.askpermissiond`](patches/12-com.apple.askpermissiond.patch) | Queues purchases that need a parent's approval |
 | 13 | [`com.apple.AskPermissionUI`](patches/13-com.apple.AskPermissionUI.patch) | The approval dialog itself |
 | 14 | [`com.apple.asktod`](patches/14-com.apple.asktod.patch) | The helper that carries the request |
+| 15 | [`com.apple.dmd`](patches/15-com.apple.dmd.patch) | Delivers the Screen Time limits that block apps |
 
 `bash install.sh --list` prints the same catalogue in a terminal, and
 `bash lib/disable-screentime.sh --list` prints it as tab-separated data.
@@ -213,7 +215,7 @@ path, the choices it belongs to, and a plain description.
 ```
  MSTR  ·  macOS 26.7.3 (x86_64)  ·  MacPro7,1
  SIP off  ·  Authenticated Root off  ·  FileVault off
- Plan: 11 of 14 services  ·  10 already off  ·  scope: all
+ Plan: 12 of 15 services  ·  10 already off  ·  scope: all
 
  [x] Screen Time dashboard       com.apple.ScreenTimeAgent        off
  [x] Screen Time settings        com.apple.ScreenTimeSettings…    off
@@ -420,7 +422,7 @@ tests/run.sh
 ```
 
 No root, no reboots, no network: `bash -n` on every script, the patch catalogue
-and its scope counts (5/8/1/11/14), `--status` shape, the custom-scope guard,
+and its scope counts (6/8/1/12/15), `--status` shape, the custom-scope guard,
 the recorded-original restore plan, the MDM refusal, the second-account notice,
 the iPhone/iPad profile (written to a temp file and linted as a plist), and
 every key the terminal app understands — driven through a real pty under

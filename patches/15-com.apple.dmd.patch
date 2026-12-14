@@ -1,0 +1,11 @@
+# Screen Time limit policy delivery (dmd).
+LABEL=com.apple.dmd
+KIND=agent
+# The launchd job's file is not named after its label on macOS 26.
+PLIST=com.apple.dmd.agent
+TITLE="Screen Time limit policy"
+BUNDLE=com.apple.dmd
+EXEC=/usr/libexec/dmd
+SCOPES="screentime all everything"
+SIMPLE="Delivers the Screen Time limits that block apps."
+DETAIL="dmd carries management declarations to this user, and on macOS 26 that is how an app limit reaches the Mac: the Time Limit window asks dmd for policy and blocks the app even when every Screen Time agent is off. Disabled, the limit is never applied."

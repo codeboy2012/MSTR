@@ -85,6 +85,10 @@ PB=/usr/libexec/PlistBuddy
 # process path, its bundle id, the scopes that include it and what it does. No
 # job list lives in this script, so the installer, the uninstaller and the
 # terminal app cannot disagree about what a scope means.
+#
+# A patch file may also set PLIST=<file name without .plist> when the launchd
+# job's file is not named after its label (com.apple.dmd lives in
+# com.apple.dmd.agent.plist). Without it the file name is the label.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PATCHES_DIR=""
 for d in ${MSTR_PATCHES:-} "$HERE/patches" "$HERE/../patches" /Library/Scripts/patches; do
@@ -149,16 +153,46 @@ fi
 user_mode=0
 [[ -n "$user_uid" ]] && user_mode=1
 
-# Load one patch file into LABEL/KIND/TITLE/BUNDLE/EXEC/SCOPES/SIMPLE/DETAIL.
+# Load one patch file into LABEL/KIND/TITLE/BUNDLE/EXEC/SCOPES/SIMPLE/DETAIL,
+# plus PLIST (the launchd file's name, which defaults to the label).
 # The variables are cleared first so a short file cannot inherit the previous
 # file's values, and a missing one is a hard error rather than a silent skip.
 load_patch() {
-    LABEL=""; KIND=""; TITLE=""; BUNDLE=""; EXEC=""; SCOPES=""; SIMPLE=""; DETAIL=""
+    LABEL=""; KIND=""; TITLE=""; BUNDLE=""; EXEC=""; SCOPES=""; SIMPLE=""; DETAIL=""; PLIST=""
     # shellcheck disable=SC1090
     . "$1" >/dev/null 2>&1 || { say "error: cannot read $1" >&2; exit 1; }
     [[ -n "$LABEL" && -n "$KIND" && -n "$SCOPES" ]] \
         || { say "error: $1 is missing LABEL, KIND or SCOPES" >&2; exit 1; }
+    PLIST="${PLIST:-$LABEL}"
 }
+
+# The catalogue read once, as "<label><TAB><launchd file name>" per patch, plus
+# the binaries --audit looks for, so no lookup below has to read a file again.
+CATALOGUE=""
+CATALOGUE_EXECS=()
+if [[ ${#PATCH_FILES[@]} -gt 0 ]]; then
+    for f in "${PATCH_FILES[@]}"; do
+        load_patch "$f"
+        CATALOGUE+="$LABEL"$'\t'"$PLIST"$'\n'
+        [[ -n "$EXEC" ]] && CATALOGUE_EXECS+=("$EXEC")
+    done
+fi
+
+# A label and its launchd file name are the same for most jobs; com.apple.dmd
+# lives in com.apple.dmd.agent.plist. A name the catalogue does not know comes
+# back unchanged.
+catalogue_name() {   # 1 = label->file, 2 = file->label; then the name
+    local l f
+    while IFS=$'\t' read -r l f; do
+        [[ -n "$l" ]] || continue
+        if [[ "$1" == 1 && "$l" == "$2" ]]; then printf '%s\n' "$f"; return 0; fi
+        if [[ "$1" == 2 && "$f" == "$2" ]]; then printf '%s\n' "$l"; return 0; fi
+    done <<<"$CATALOGUE"
+    printf '%s\n' "$2"
+}
+
+plist_name_for()  { catalogue_name 1 "$1"; }   # label -> file name
+label_for_plist() { catalogue_name 2 "$1"; }   # file name -> label
 
 no_patches() {
     say "error: no patch files found (expected $HERE/patches/*.patch)" >&2
@@ -288,19 +322,10 @@ fi
 # nowhere and --check would still call the Mac done. One grep over every launchd
 # plist, then only the hits are read, so it stays fast.
 if [[ "$audit" -eq 1 ]]; then
-    [[ ${#PATCH_FILES[@]} -gt 0 ]] || no_patches
-    execs=()
+    [[ ${#CATALOGUE_EXECS[@]} -gt 0 ]] || exit 0
     grep_args=()
-    known=" "
-    for f in "${PATCH_FILES[@]}"; do
-        load_patch "$f"
-        known="$known$LABEL "
-        if [[ -n "$EXEC" ]]; then
-            execs+=("$EXEC")
-            grep_args+=(-e "$EXEC")
-        fi
-    done
-    [[ ${#execs[@]} -gt 0 ]] || exit 0
+    for e in "${CATALOGUE_EXECS[@]}"; do grep_args+=(-e "$e"); done
+    known=" $(printf '%s\n' "$CATALOGUE" | tr '\t\n' '  ') "
     found=0
     while IFS= read -r file; do
         [[ -n "$file" ]] || continue
@@ -309,7 +334,7 @@ if [[ "$audit" -eq 1 ]]; then
         prog=$("$PB" -c "Print :Program" "$file" 2>/dev/null || true)
         [[ -n "$prog" ]] || prog=$("$PB" -c "Print :BundleProgram" "$file" 2>/dev/null || true)
         [[ -n "$prog" ]] || prog=$("$PB" -c "Print :ProgramArguments:0" "$file" 2>/dev/null || true)
-        for e in "${execs[@]}"; do
+        for e in "${CATALOGUE_EXECS[@]}"; do
             if [[ "$prog" == "$e" ]]; then
                 printf '%s\t%s\n' "$label" "$e"
                 found=$((found + 1))
@@ -339,17 +364,19 @@ user_is_disabled() {   # uid label
     [[ "$(user_override_state "$1" | awk -F'\t' -v l="$2" '$1 == l { print $2; exit }')" == disabled ]]
 }
 user_agents() {   # per-session jobs in scope that this Mac actually has
-    local kind label
+    local kind label plist
     while read -r kind label; do
         [[ "$kind" == agent ]] || continue
-        [[ -f "$AGENT_DIR/$label.plist" ]] && printf '%s\n' "$label"
+        plist=$(plist_name_for "$label")
+        [[ -f "$AGENT_DIR/$plist.plist" ]] && printf '%s\n' "$label"
     done <<<"$JOB_PAIRS"
 }
 user_daemons() {   # shared daemons the scope would have covered
-    local kind label n=0
+    local kind label plist n=0
     while read -r kind label; do
         [[ "$kind" == daemon ]] || continue
-        [[ -f "$DAEMON_DIR/$label.plist" ]] && n=$((n + 1))
+        plist=$(plist_name_for "$label")
+        [[ -f "$DAEMON_DIR/$plist.plist" ]] && n=$((n + 1))
     done <<<"$JOB_PAIRS"
     printf '%s' "$n"
 }
@@ -397,7 +424,7 @@ snapshot_orig() {
     [[ -r "$SCOPE_FILE" || -r "$STATE_FILE" ]] && prior=1
     : > "$ORIG_FILE" 2>/dev/null || return 0
     for job in $(jobs); do
-        label=$(basename "$job" .plist)
+        label=$(label_for_plist "$(basename "$job" .plist)")
         value=$("$PB" -c "Print :Disabled" "$SYS_LIBRARY/$job.plist" 2>/dev/null || echo unset)
         case "$value" in true|false) ;; *) value=unset ;; esac
         [[ "$value" == true && "$prior" -eq 1 ]] && value=unset
@@ -441,12 +468,13 @@ debug "args=[$*] scope=$scope shell=$BASH_VERSION uid=$(id -u)"
 # A release that drops or renames one is handled by skipping it -- no globbing
 # for look-alike plists, so nothing Apple didn't mean gets disabled.
 jobs() {
-    local kind name
+    local kind name plist
     while read -r kind name; do
         [[ -n "$name" ]] || continue
+        plist=$(plist_name_for "$name")
         case "$kind" in
-            agent)  [[ -f "$AGENT_DIR/$name.plist" ]] && echo "LaunchAgents/$name" ;;
-            daemon) [[ -f "$DAEMON_DIR/$name.plist" ]] && echo "LaunchDaemons/$name" ;;
+            agent)  [[ -f "$AGENT_DIR/$plist.plist" ]] && echo "LaunchAgents/$plist" ;;
+            daemon) [[ -f "$DAEMON_DIR/$plist.plist" ]] && echo "LaunchDaemons/$plist" ;;
         esac
     done <<<"$JOB_PAIRS"
 }
@@ -465,7 +493,7 @@ jobs_needing() {   # root mode(enable|patch) jobs...
         # /System/Library.
         if [[ -n "$root" ]]; then file="$root/System/Library/$job.plist"; else file="$SYS_LIBRARY/$job.plist"; fi
         [[ -f "$file" ]] || continue
-        label=$(basename "$job" .plist)
+        label=$(label_for_plist "$(basename "$job" .plist)")
         value=$("$PB" -c "Print :Disabled" "$file" 2>/dev/null || echo unset)
         if [[ "$mode" == enable ]]; then
             [[ "$value" == true && "$(orig_for "$label")" != true ]] && echo "$job"
@@ -495,7 +523,7 @@ if [[ "$restore_plan" -eq 1 ]]; then
         exit 0
     fi
     for job in $present; do
-        label=$(basename "$job" .plist)
+        label=$(label_for_plist "$(basename "$job" .plist)")
         if [[ "$(orig_for "$label")" == true ]]; then
             printf '%s\tkeep\n' "$label"
         else
@@ -512,8 +540,8 @@ if [[ "$status" -eq 1 ]]; then
     plan_names=" $(printf '%s\n' "$JOB_PAIRS" | awk '{print $2}' | tr '\n' ' ') "
     for f in "${PATCH_FILES[@]}"; do
         load_patch "$f"
-        plist="$AGENT_DIR/$LABEL.plist"
-        [[ "$KIND" == daemon ]] && plist="$DAEMON_DIR/$LABEL.plist"
+        plist="$AGENT_DIR/$PLIST.plist"
+        [[ "$KIND" == daemon ]] && plist="$DAEMON_DIR/$PLIST.plist"
         p=1; [[ -f "$plist" ]] || p=0
         dis=0
         if [[ "$user_mode" -eq 1 ]]; then
@@ -553,7 +581,7 @@ if [[ "$user_mode" -eq 1 ]]; then
         while read -r label; do
             [[ -n "$label" ]] || continue
             launchctl enable "gui/$user_uid/$label" >/dev/null 2>&1 || true
-            launchctl bootstrap "gui/$user_uid" "$AGENT_DIR/$label.plist" >/dev/null 2>&1 || true
+            launchctl bootstrap "gui/$user_uid" "$AGENT_DIR/$(plist_name_for "$label").plist" >/dev/null 2>&1 || true
         done <<<"$user_labels"
         if user_all_enabled; then
             say "re-enabled $user_count per-session service(s) for gui/$user_uid [$scope]"
