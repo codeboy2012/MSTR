@@ -4,6 +4,26 @@ Tags match `install.sh --version` (installer version and commit). `install.sh --
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible.
 
+## v1.9.2 — 2026-12-22
+
+### Added
+
+- The one-line installer `i`: `curl -L github.com/codeboy2012/MSTR/raw/main/i | bash`
+  (as root in Setup Assistant) or `| sudo bash` on a Mac. It downloads the repo
+  to a temp dir, runs the checks, asks system-wide or this account only (the
+  automatic choice is the default; with no account yet it is system-wide and
+  the question is skipped), asks the same choice 1-6 as before, applies it,
+  and in Setup Assistant reboots once the new snapshot is sealed.
+- `install.sh --ask-mode`: ask every account (system-wide) or this account only
+  (your profile) before the checks.
+
+### Changed
+
+- A Setup Assistant session (no real account, `_mbsetupuser` console) reboots
+  after sealing a snapshot, so the new boot snapshot starts straight away. A
+  normal install still never reboots on its own.
+- The repo is public, so the `curl` links work on a new Mac.
+
 ## v1.9.1 — 2026-12-22
 
 ### Added

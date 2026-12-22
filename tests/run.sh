@@ -29,7 +29,7 @@ printf 'MSTR tests -- /bin/bash %s\n' "$(/bin/bash -c 'echo $BASH_VERSION')"
 
 # ---------------------------------------------------------------------------
 section "syntax"
-for f in install.sh uninstall.sh lib/*.sh bin/mstr tests/run.sh tests/pause_resume.sh tests/patch_sandbox.sh tests/shellcheck.sh; do
+for f in install.sh uninstall.sh i lib/*.sh bin/mstr tests/run.sh tests/pause_resume.sh tests/patch_sandbox.sh tests/shellcheck.sh; do
     [[ -f "$f" ]] || continue
     if "$SH" -n "$f" 2>"$TMP/err"; then ok "bash -n $f"; else bad "bash -n $f: $(head -1 "$TMP/err")"; fi
 done
@@ -99,6 +99,10 @@ n=$(printf '%s\n' "$plan" | grep -c .)
 MSTR_PREFS="$TMP/prefs-empty" "$SH" install.sh --no-pull --check --scope=custom >/dev/null 2>&1
 [[ $? -eq 2 ]] && ok "install --check exits 2 for custom without a pick" \
     || bad "install --check custom exit code was not 2"
+
+"$SH" install.sh --no-pull --check --scope=all --ask-mode >"$TMP/ask.out" 2>&1 || true
+grep -q 'Unknown option' "$TMP/ask.out" && bad "--ask-mode was rejected" \
+    || ok "--ask-mode is accepted"
 
 # ---------------------------------------------------------------------------
 section "uninstall --dry-run"

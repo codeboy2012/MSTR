@@ -4,7 +4,7 @@
 #
 #     sudo bash install.sh [--debug] [--check] [--version] [--no-pull]
 #                          [--scope=...] [--manual] [--jobs=...] [--list] [--ui]
-#                          [--global|--per-user] [--ios] [--out=FILE]
+#                          [--global|--per-user] [--ask-mode] [--ios] [--out=FILE]
 #
 # Does everything it can in one run: checks the two macOS prerequisites,
 # installs or refreshes the patch script and the boot daemon, applies the patch
@@ -13,7 +13,9 @@
 # What it deliberately does NOT do: turn SIP or Authenticated Root off, or
 # reboot. csrutil only accepts those switches from Recovery OS, so the installer
 # detects what is still on, prints the exact steps, and exits. It never reboots
-# your Mac -- it tells you when a reboot is needed instead.
+# your Mac -- it tells you when a reboot is needed instead. The one exception is
+# Setup Assistant (no real account yet, console user _mbsetupuser): there, the
+# one-line installer reboots once the new snapshot is sealed, so it boots it.
 #
 # On an interactive run it asks what to disable -- Screen Time + Family
 # Controls (default), Family Controls only, Screen Time only, Sign Out only,
@@ -40,6 +42,10 @@
 #   --manual   choose individual services interactively (same as option 6).
 #   --jobs=label,label   the manual selection, for scripts; implies
 #              --scope=custom.
+#   --ask-mode  ask whether to switch off every account (system-wide) or only
+#              this account (per-account) before the checks. The automatic
+#              choice is the default, and the question is skipped when no
+#              account exists yet (Setup Assistant).
 #   --ref=<tag>  install exactly this tag: no pull, and refuse to run if the
 #              clone is not already on it, so a known-good release is repeatable.
 #   --allow-managed  continue on an MDM-enrolled Mac. Without it the installer
@@ -72,7 +78,7 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-VERSION="1.9.1"
+VERSION="1.9.2"
 # safe.directory only for this one path: as root, git otherwise refuses a
 # user-owned repo with "dubious ownership" and the stamp would read "unknown".
 COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -114,6 +120,7 @@ manual_jobs=""
 allow_managed=0
 ref=""
 mode_request=""
+ask_mode=0
 ios_profile=0
 ios_out=""
 ios_lock=""
@@ -133,6 +140,7 @@ for arg in "$@"; do
         --removable) ios_lock=--removable ;;
         --global)  mode_request=global ;;
         --per-user) mode_request=user ;;
+        --ask-mode) ask_mode=1 ;;
         --allow-managed) allow_managed=1 ;;
         --ref=*)   ref=${arg#--ref=} ;;
         --scope=*) scope=${arg#--scope=} ;;
@@ -141,7 +149,7 @@ for arg in "$@"; do
             red "Unknown option: $arg"
             echo "usage: sudo bash $0 [--debug] [--check] [--version] [--no-pull] [--ui] [--list] [--manual]"
             echo "       [--scope=all|screentime|family|signout|everything|custom] [--jobs=label,label]"
-            echo "       [--global|--per-user] [--ios [--out=FILE|--print]]"
+            echo "       [--global|--per-user] [--ask-mode] [--ios [--out=FILE|--print]]"
             exit 1
             ;;
     esac
@@ -233,6 +241,32 @@ resolve_scope() {
         *) red "Unrecognised choice, keeping $(scope_label)." ;;
     esac
     echo
+}
+
+# --ask-mode: the one-line installer lets you pick between the sealed
+# system-wide patch and per-account mode. The automatic choice is the default;
+# with no real account yet (Setup Assistant) there is nothing per-account to
+# patch, so the question is skipped.
+choose_mode() {
+    local def answer
+    if [[ "$real_user_count" -eq 0 ]]; then return 0; fi
+    if [[ "$mode" == user ]]; then def=2; else def=1; fi
+    echo
+    echo "Switch Screen Time off for:"
+    printf '  1) Every account (system-wide)%s\n' "$( [[ "$def" == 1 ]] && printf '  (current)' )"
+    printf '  2) This account only (your profile)%s\n' "$( [[ "$def" == 2 ]] && printf '  (current)' )"
+    printf 'Choose 1-2 [%s]: ' "$def"
+    read -r answer || answer=""
+    case "${answer:-$def}" in
+        1) mode=global ;;
+        2) mode=user ;;
+        *) red "Unrecognised choice, keeping $(mode_label)." ;;
+    esac
+    echo
+    if [[ "$mode" == user && ( -z "$target_uid" || "$target_uid" -lt 501 ) ]]; then
+        red "  [fail] per-account mode needs a real local account; choose 1 for system-wide"
+        exit 2
+    fi
 }
 
 # The catalogue, as the patch files have it: kind, label, scopes, title.
@@ -604,7 +638,18 @@ if [[ "$mode" == user ]] \
     dim "         reboot, then run this installer again."
     exit 1
 fi
-debug "accounts: [$real_user_list] count=$real_user_count me=$me uid=$target_uid mode=$mode"
+
+# Setup Assistant has no real local account yet and its Terminal runs as
+# _mbsetupuser. That is the one place the installer reboots by itself, so the
+# freshly sealed snapshot boots straight away.
+setup_session=0
+if [[ "$real_user_count" -eq 0 ]]; then
+    if [[ "$(stat -f '%Su' /dev/console 2>/dev/null || true)" == "_mbsetupuser" ]] \
+       || pgrep -qf "Setup Assistant.app"; then
+        setup_session=1
+    fi
+fi
+debug "accounts: [$real_user_list] count=$real_user_count me=$me uid=$target_uid mode=$mode setup_session=$setup_session"
 
 # --list: the catalogue the patch files describe, one service per line. This is
 # also what README's table and the terminal app show.
@@ -794,6 +839,10 @@ fi
 if [[ "$(id -u)" -ne 0 ]]; then
     red "Run as root: sudo bash $0"
     exit 1
+fi
+
+if [[ "$ask_mode" -eq 1 && "$check_only" -eq 0 && -z "$mode_request" && -t 0 ]]; then
+    choose_mode
 fi
 
 # ---------------------------------------------------------------------------
@@ -1096,6 +1145,10 @@ if [[ "$mode" == user ]]; then
 else
     if [[ "$patched" -eq 1 ]]; then
         green "Done. Screen Time is off and nothing needs rebooting."
+    elif [[ "$setup_session" -eq 1 ]]; then
+        green "Done. The patch is sealed into a new boot snapshot."
+        echo
+        blue "  Setup Assistant: rebooting in 5 seconds to boot it (Control-C to stay)."
     else
         green "Done. The patch is sealed into a new boot snapshot."
         echo
@@ -1130,3 +1183,11 @@ else
 fi
 dim "iPhone/iPad: mstr ios writes a profile to AirDrop to them"
 debug "finished with status 0"
+
+# Setup Assistant only: reboot so the new, sealed snapshot is the one that
+# boots. A normal install never gets here with setup_session=1.
+if [[ "$setup_session" -eq 1 && "$mode" == global && "$patched" -eq 0 ]]; then
+    sleep 5
+    sync
+    /sbin/reboot
+fi

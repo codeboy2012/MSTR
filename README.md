@@ -80,6 +80,16 @@ cd MSTR
 sudo bash install.sh
 ```
 
+Or, in one line:
+
+```bash
+curl -L github.com/codeboy2012/MSTR/raw/main/i | sudo bash
+```
+
+It downloads the repo to a temp dir, checks the prerequisites, asks
+system-wide or this account only, asks the same questions, applies the patch,
+and reboots for you only in Setup Assistant.
+
 The installer pulls the newest commit before doing anything, checks the
 prerequisites, asks what to switch off, shows one warning you must answer with
 `yes`, installs the patch script and the boot daemon (or, with several accounts, the
@@ -98,6 +108,7 @@ sudo bash install.sh --list               # every service MSTR can touch
 sudo bash install.sh --ui                 # open the terminal app and apply
 sudo bash install.sh --per-user           # this account only, even with one account
 sudo bash install.sh --global             # force system-wide with several accounts
+sudo bash install.sh --ask-mode           # ask system-wide or this account first
 bash install.sh --ios                     # iPhone/iPad profile, no root, no reboot
 sudo bash install.sh --version
 ```
@@ -124,28 +135,43 @@ Account.
 ### Option 1 — In the setup process (Terminal in Setup Assistant)
 
 Best when the Mac is yours only. No account exists yet, so MSTR installs the
-system-wide patch: Screen Time goes off for every account on this Mac.
+system-wide patch without asking: Screen Time goes off for every account on
+this Mac.
 
-1. Turn off the two security switches first, in Recovery (the steps under
-   [Read this first](#read-this-first-two-security-switches)). On a new Mac
-   FileVault is not on yet.
-2. In Setup Assistant, press **Control + Option + Command + T** to open
-   Terminal. (**Control + Option + Command + C** opens Console instead.) Do
-   not sign in to an Apple Account.
-3. In that Terminal, download MSTR and run it:
+1. Shut down, hold the power button, choose **Options**, open **Utilities ->
+   Terminal**, and run:
 
    ```bash
-   cd /tmp
-   curl -L https://github.com/codeboy2012/MSTR/archive/refs/heads/main.tar.gz | tar xz
-   sudo bash /tmp/MSTR-main/install.sh --scope=all
+   csrutil disable
+   csrutil authenticated-root disable
+   dscl -f /Volumes/Data/private/var/db/dslocal/nodes/Default localhost -passwd /Local/Default/Users/root
+   reboot
    ```
 
-   Answer 1 (Screen Time + Family Controls) and type `yes`.
-4. Reboot from the Terminal: `sudo reboot`. The sealed snapshot boots with
-   the patch already in it.
-5. Finish Setup Assistant. Skip the Apple Account when it asks, and create the
-   computer account as a local account. Then sign in to your Apple Account in
-   System Settings.
+   On Apple Silicon, open **Utilities -> Startup Security Utility -> Reduced
+   Security** first (more under [Read this first](#read-this-first-two-security-switches)).
+   On an Intel Mac the data volume is `/Volumes/Macintosh HD - Data`; use that
+   path in quotes in the `dscl` line (`ls /Volumes` shows the name). The `dscl`
+   line sets a root password, which you need in step 3. On a new Mac FileVault
+   is not on yet.
+2. Boot into Setup Assistant. Press **Control + Option + Command + T** to open
+   Terminal (**Control + Option + Command + C** opens Console). It runs as
+   `_mbsetupuser`: type `whoami`, and if that is the answer, type `su -` and
+   enter the root password from step 1. Do not sign in to an Apple Account.
+3. In that root shell, run the one-line installer:
+
+   ```bash
+   curl -L github.com/codeboy2012/MSTR/raw/main/i | bash
+   ```
+
+   It downloads MSTR, checks the prerequisites, asks the same choice 1-6 as
+   the normal installer, applies it, and reboots the Mac for you.
+4. After the reboot, finish Setup Assistant. Skip the Apple Account when it
+   asks, and create the computer account as a local account. Then sign in to
+   your Apple Account in System Settings.
+
+   When you are done, disable root again from Terminal:
+   `sudo dscl . -create /Users/root UserShell /usr/bin/false`.
 
 ### Option 2 — Local account
 
@@ -168,6 +194,8 @@ account, and sign in to Apple later.
    cd MSTR
    sudo bash install.sh
    ```
+
+   Or, in one line: `curl -L github.com/codeboy2012/MSTR/raw/main/i | sudo bash`.
 
 4. Reboot once so the sealed snapshot boots. **Sign in to your Apple Account
    only after that reboot.** Then open System Settings -> Apple Account and
@@ -633,6 +661,7 @@ protections afterwards, in Recovery: `csrutil enable` and
 
 ```
 install.sh                     installer: choices, patch records, daemon, --ui app
+i                              one-line installer (curl -L .../i | bash or sudo bash)
 uninstall.sh                   the same in reverse
 lib/disable-screentime.sh      the patch itself; reads patches/ and applies a scope
 lib/com.disable-screentime.plist  the boot daemon (system-wide mode)
