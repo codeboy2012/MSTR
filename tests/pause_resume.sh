@@ -185,7 +185,7 @@ section "pause: refusals and dry runs"
 reset_state
 out=$(mstr pause 2>&1); rc=$?
 [[ "$rc" -eq 1 ]] && ok "pause without a duration fails" || bad "pause without a duration exited $rc"
-printf '%s' "$out" | grep -q 'usage: sudo mstr pause' && ok "pause without a duration prints usage" \
+grep -q 'usage: sudo mstr pause' <<<"$out" && ok "pause without a duration prints usage" \
     || bad "pause without a duration printed: $out"
 out=$(mstr pause tomorrow 2>&1); rc=$?
 [[ "$rc" -eq 1 ]] && ok "pause rejects an unknown duration" || bad "pause accepted 'tomorrow' (exit $rc)"
@@ -198,7 +198,7 @@ for form in "pause 2h --dry-run" "pause --dry-run 2h"; do
     out=$(mstr $form 2>&1); rc=$?
     after=$(ls -A "$SB/prefs" "$SB/daemons" | wc -l)
     [[ "$rc" -eq 0 ]] && ok "'$form' succeeds" || bad "'$form' exited $rc: $out"
-    printf '%s' "$out" | grep -q 'would pause until' && ok "'$form' previews the pause" \
+    grep -q 'would pause until' <<<"$out" && ok "'$form' previews the pause" \
         || bad "'$form' printed: $out"
     [[ "$before" -eq "$after" && ! -s "$MSTR_TEST_LAUNCHCTL" ]] \
         && ok "'$form' changes nothing" || bad "'$form' wrote state or called launchctl"
@@ -220,7 +220,7 @@ mstr pause 2h >"$TMP/nowrite.out" 2>&1; rc=$?
 chmod 700 "$SB/daemons"
 [[ "$rc" -eq 1 ]] && ok "an unwritable launchd directory fails instead of claiming success" \
     || bad "unwritable launchd directory exited $rc (silent success)"
-printf '%s' "$(cat "$TMP/nowrite.out")" | grep -qi 'resume' \
+grep -qi 'resume' "$TMP/nowrite.out" \
     && ok "the failure says how to end the pause by hand" || bad "failure message does not mention resume"
 [[ -f "$PAUSE_FILE" ]] && ok "the pause is still on (the user asked for it)" || bad "the pause stamp was lost"
 
@@ -239,7 +239,7 @@ else
     printf '%s\n' "$(( $(date +%s) + 600 ))" > "$PAUSE_FILE"
     out=$(MSTR_PREFS="$SB/prefs" "$SH" lib/disable-screentime.sh --scope=all 2>&1); rc=$?
     [[ "$rc" -eq 0 ]] && ok "the boot daemon exits cleanly while paused" || bad "daemon exited $rc: $out"
-    printf '%s' "$out" | grep -q 'paused until' && ok "the boot daemon says it is paused" \
+    grep -q 'paused until' <<<"$out" && ok "the boot daemon says it is paused" \
         || bad "daemon did not report the pause: $out"
 fi
 

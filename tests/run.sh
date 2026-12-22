@@ -116,22 +116,22 @@ out=$(PATH="$TMP/bin-nolaunch:$PATH" MSTR_PREFS="$TMP/prefs-un" \
 rc=$?
 [[ "$rc" -eq 0 ]] && ok "uninstall --dry-run runs without root" \
     || bad "uninstall --dry-run exited $rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
-printf '%s\n' "$out" | grep -q 'Dry run' && ok "dry run says it is a dry run" \
+grep -q 'Dry run' <<<"$out" && ok "dry run says it is a dry run" \
     || bad "dry run banner missing"
-printf '%s\n' "$out" | grep -qE 'keep +com\.apple\.ScreenTimeAgent' \
+grep -qE 'keep +com\.apple\.ScreenTimeAgent' <<<"$out" \
     && ok "dry run keeps a job that was disabled before MSTR" \
     || bad "dry run did not keep a pre-disabled job"
-printf '%s\n' "$out" | grep -qE 're-enable +com\.apple\.ScreenTimeSettingsAgent' \
+grep -qE 're-enable +com\.apple\.ScreenTimeSettingsAgent' <<<"$out" \
     && ok "dry run re-enables a job MSTR patched" \
     || bad "dry run did not re-enable a patched job"
-printf '%s\n' "$out" | grep -q 'Nothing was changed' && ok "dry run says nothing changed" \
+grep -q 'Nothing was changed' <<<"$out" && ok "dry run says nothing changed" \
     || bad "dry run closing line missing"
 if diff -r "$TMP/prefs-un.before" "$TMP/prefs-un" >/dev/null 2>&1; then
     ok "dry run leaves the recorded state alone"
 else
     bad "dry run changed the recorded state"
 fi
-printf '%s\n' "$out" | grep -q "$TMP/prefs-un/com.disable-screentime.orig" \
+grep -q "$TMP/prefs-un/com.disable-screentime.orig" <<<"$out" \
     && ok "dry run lists the records it would remove" \
     || bad "dry run did not list the records"
 
@@ -146,16 +146,16 @@ out=$(MSTR_PREFS="$TMP/prefs-um" "$SH" uninstall.sh --no-pull --dry-run --scope=
 rc=$?
 [[ "$rc" -eq 0 ]] && ok "per-account uninstall --dry-run runs" \
     || bad "per-account uninstall --dry-run exited $rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
-printf '%s\n' "$out" | grep -q 'mode: per-account (uid 501)' \
+grep -q 'mode: per-account (uid 501)' <<<"$out" \
     && ok "it reads the installed per-account mode" \
     || bad "per-account mode line missing"
-printf '%s\n' "$out" | grep -q 'No System volume write, no snapshot, no reboot' \
+grep -q 'No System volume write, no snapshot, no reboot' <<<"$out" \
     && ok "it promises no volume write and no reboot" \
     || bad "per-account dry-run promised the wrong thing"
-printf '%s\n' "$out" | grep -q 'REBOOT REQUIRED' \
+grep -q 'REBOOT REQUIRED' <<<"$out" \
     && bad "per-account dry-run asked for a reboot" \
     || ok "per-account dry-run needs no reboot"
-printf '%s\n' "$out" | grep -qE 're-enable +com\.apple\.ScreenTimeAgent' \
+grep -qE 're-enable +com\.apple\.ScreenTimeAgent' <<<"$out" \
     && ok "it plans to re-enable the account's services" \
     || bad "per-account restore plan missing"
 [[ -f "$TMP/prefs-um/com.disable-screentime.mode" && -f "$TMP/prefs-um/com.disable-screentime.uid" ]] \
@@ -199,8 +199,18 @@ grep -q 'other accounts on this Mac' "$TMP/users2.out" \
 
 # ---------------------------------------------------------------------------
 section "per-account mode"
+# An empty state dir. On a Mac where MSTR is already installed, the recorded
+# mode answers `--check` for the tests and hides the default they check.
+PU_PREFS="$TMP/prefs-peraccount"
+mkdir -p "$PU_PREFS"
+# An empty launchd tree. On a Mac where the system-wide patch is already in the
+# running snapshot, the real jobs answer the "already patched system-wide"
+# guard and hide the per-account default too.
+PU_SYSLIB="$TMP/syslib-peraccount"
+mkdir -p "$PU_SYSLIB/LaunchAgents" "$PU_SYSLIB/LaunchDaemons"
 # Two real accounts: the default becomes per-account instead of the sealed patch.
-PATH="$TMP/bin-users:$PATH" "$SH" install.sh --no-pull --check --scope=all >"$TMP/peruser.out" 2>&1 || true
+PATH="$TMP/bin-users:$PATH" MSTR_PREFS="$PU_PREFS" MSTR_SYSTEM_LIBRARY="$PU_SYSLIB" \
+    "$SH" install.sh --no-pull --check --scope=all >"$TMP/peruser.out" 2>&1 || true
 grep -q 'mode: per-account (.* only)' "$TMP/peruser.out" \
     && ok "two real accounts default to per-account mode" \
     || bad "two accounts did not default to per-account mode"
@@ -216,13 +226,15 @@ mkdir -p "$TMP/bin-guest"
 printf '#!/bin/bash\nprintf "%%s 501\\n" "%s"\nprintf "Guest 201\\n"\nprintf "_mds 202\\n"\n' "$(id -un)" \
     > "$TMP/bin-guest/dscl"
 chmod +x "$TMP/bin-guest/dscl"
-PATH="$TMP/bin-guest:$PATH" "$SH" install.sh --no-pull --check --scope=all >"$TMP/guest.out" 2>&1 || true
+PATH="$TMP/bin-guest:$PATH" MSTR_PREFS="$PU_PREFS" MSTR_SYSTEM_LIBRARY="$PU_SYSLIB" \
+    "$SH" install.sh --no-pull --check --scope=all >"$TMP/guest.out" 2>&1 || true
 grep -q 'mode: system-wide' "$TMP/guest.out" \
     && ok "Guest and system accounts are not counted as users" \
     || bad "Guest was counted as a second user"
 
 # --per-user forces it even with one account.
-"$SH" install.sh --no-pull --check --scope=all --per-user >"$TMP/forced.out" 2>&1 || true
+MSTR_PREFS="$PU_PREFS" MSTR_SYSTEM_LIBRARY="$PU_SYSLIB" \
+    "$SH" install.sh --no-pull --check --scope=all --per-user >"$TMP/forced.out" 2>&1 || true
 grep -q 'mode: per-account' "$TMP/forced.out" \
     && ok "--per-user forces per-account mode" \
     || bad "--per-user did not take effect"
@@ -318,7 +330,7 @@ bash bin/mstr pause 2h >/dev/null 2>&1
 [[ $? -eq 1 ]] && ok "mstr pause refuses without root" || bad "mstr pause should refuse without root"
 out=$(bash bin/mstr pause 2h --dry-run 2>&1)
 rc=$?
-[[ "$rc" -eq 0 ]] && printf '%s' "$out" | grep -q 'would pause until' \
+[[ "$rc" -eq 0 ]] && grep -q 'would pause until' <<<"$out" \
     && ok "mstr pause --dry-run previews without root" || bad "mstr pause --dry-run failed: $out"
 bash bin/mstr pause nonsense --dry-run >/dev/null 2>&1
 [[ $? -eq 1 ]] && ok "mstr pause rejects a bad duration" || bad "mstr pause accepted a bad duration"
@@ -352,7 +364,7 @@ section "shellcheck"
 if [[ -x tests/shellcheck.sh ]]; then
     out=$(tests/shellcheck.sh 2>&1)
     rc=$?
-    if printf '%s' "$out" | grep -q '^SKIP'; then
+    if grep -q '^SKIP' <<<"$out"; then
         skip "$out"
     elif [[ "$rc" -eq 0 ]]; then
         ok "shellcheck clean"

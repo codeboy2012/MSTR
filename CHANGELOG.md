@@ -4,6 +4,26 @@ Tags match `install.sh --version` (installer version and commit). `install.sh --
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible.
 
+## v1.9.1 — 2026-12-22
+
+### Added
+
+- A new Mac guide in the README: run MSTR before signing in to an Apple Account
+  that has Screen Time set by your family, so the Mac does not join the family
+  with Screen Time already on. Family Screen Time is forced from iCloud, so the
+  guide never signs in first. Two routes: open Terminal in Setup Assistant
+  (Control + Option + Command + T) and install the system-wide patch when the
+  Mac is yours only, or skip the Apple Account in Setup Assistant and use a
+  local account.
+
+### Fixed
+
+- The per-account `install.sh --check` tests no longer read this Mac's real
+  launchd jobs (or saved mode), so `bash tests/run.sh` passes on a Mac where the
+  system-wide patch is already applied in the running snapshot.
+- The pause/resume and dry-run checks use here-strings instead of a pipe into
+  `grep -q`, which raced with `set -o pipefail` and failed at random.
+
 ## v1.9.0 — 2026-12-14
 
 ### Added

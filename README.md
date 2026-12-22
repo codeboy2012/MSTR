@@ -106,6 +106,93 @@ Exit codes: `0` applied, `1` still to do, `2` blocked by a prerequisite.
 
 ---
 
+## A new Mac: patch it before you sign in
+
+If the Apple Account you use has Screen Time set by your family, patch the Mac
+**before** that Apple Account is signed in. A new Mac starts with a local
+account and no Apple Account, so Screen Time is not on yet. MSTR seals itself
+into the boot snapshot; when you sign in afterwards, the Screen Time services
+are already off and the family's limits never apply.
+
+Do not sign in to the family Apple Account first. Family Screen Time comes
+from iCloud and is forced onto the Mac as soon as that account signs in. The
+**Skip** button on Setup Assistant's Screen Time pane does not stop it.
+
+There are two ways to get MSTR installed without signing in to the Apple
+Account.
+
+### Option 1 — In the setup process (Terminal in Setup Assistant)
+
+Best when the Mac is yours only. No account exists yet, so MSTR installs the
+system-wide patch: Screen Time goes off for every account on this Mac.
+
+1. Turn off the two security switches first, in Recovery (the steps under
+   [Read this first](#read-this-first-two-security-switches)). On a new Mac
+   FileVault is not on yet.
+2. In Setup Assistant, press **Control + Option + Command + T** to open
+   Terminal. (**Control + Option + Command + C** opens Console instead.) Do
+   not sign in to an Apple Account.
+3. In that Terminal, download MSTR and run it:
+
+   ```bash
+   cd /tmp
+   curl -L https://github.com/codeboy2012/MSTR/archive/refs/heads/main.tar.gz | tar xz
+   sudo bash /tmp/MSTR-main/install.sh --scope=all
+   ```
+
+   Answer 1 (Screen Time + Family Controls) and type `yes`.
+4. Reboot from the Terminal: `sudo reboot`. The sealed snapshot boots with
+   the patch already in it.
+5. Finish Setup Assistant. Skip the Apple Account when it asks, and create the
+   computer account as a local account. Then sign in to your Apple Account in
+   System Settings.
+
+### Option 2 — Local account
+
+For a new Mac set up without the Apple Account first, or a Mac that already has
+a local account with no Apple Account signed in. You install MSTR from that
+account, and sign in to Apple later.
+
+1. In Setup Assistant, at **Sign In to Your Apple Account**, click **Other
+   Sign-In Options** -> **Sign in Later in Settings** (macOS 26; older macOS:
+   **Set Up Later**). Do not sign in to an Apple Account. On a Mac that already
+   has a local account, just sign in to it.
+2. Finish Setup Assistant and create the computer account. It is a local
+   account, not an Apple Account.
+3. Do not turn FileVault on yet. Turn off SIP and Authenticated Root in
+   Recovery (the steps under [Read this first](#read-this-first-two-security-switches)),
+   then run:
+
+   ```bash
+   git clone https://github.com/codeboy2012/MSTR.git
+   cd MSTR
+   sudo bash install.sh
+   ```
+
+4. Reboot once so the sealed snapshot boots. **Sign in to your Apple Account
+   only after that reboot.** Then open System Settings -> Apple Account and
+   sign in as usual.
+
+If the family Apple Account is already signed in, the Mac is already in Screen
+Time. Install MSTR and reboot; the limits stop applying on this Mac after that
+reboot, but the time before it is already counted.
+
+In both options, `bash install.sh --check` then prints `[ok] patch: applied in
+the running snapshot`.
+
+Two things to know on a new Mac:
+
+- **Install before you add a second account.** With one local account, or none
+  yet as in Option 1, MSTR installs the sealed system-wide patch, which is
+  what you want here. With two or more accounts the installer uses per-account
+  mode, where the two shared daemons stay running. Install first, or pass
+  `--global`.
+- **The cloud is not patched.** After sign-in, the family organizer can still
+  change Screen Time for the Apple Account from their own device. MSTR stops
+  this Mac from enforcing it — see [Sign Out and the cloud](#sign-out-and-the-cloud).
+
+---
+
 ## The six choices
 
 | | Choice | Services | What it is for |
