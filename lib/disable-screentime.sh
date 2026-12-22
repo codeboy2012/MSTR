@@ -346,6 +346,21 @@ if [[ "$audit" -eq 1 ]]; then
     exit 0
 fi
 
+# The daemon run (no --check, --enable, --user or other read-only mode) logs a
+# warning when a macOS update runs one of the catalogue's binaries under a label
+# MSTR does not know. Without it the daemon would re-apply the old list in
+# silence while that job stayed live.
+audit_unknown() {
+    local label exe
+    while IFS=$'\t' read -r label exe; do
+        [[ -n "$label" ]] || continue
+        say "warning: unknown Screen Time job $label ($exe) is still running; update MSTR" >&2
+    done < <(bash "${BASH_SOURCE[0]}" --audit 2>/dev/null || true)
+}
+if [[ "$user_mode" -eq 0 && "$enable" -eq 0 && "$check" -eq 0 ]]; then
+    audit_unknown
+fi
+
 JOB_PAIRS="$(job_pairs "$scope")"
 
 # Per-account mode uses launchd's own override store: one "disabled" or
@@ -426,8 +441,8 @@ snapshot_orig() {
     for job in $(jobs); do
         label=$(label_for_plist "$(basename "$job" .plist)")
         value=$("$PB" -c "Print :Disabled" "$SYS_LIBRARY/$job.plist" 2>/dev/null || echo unset)
-        case "$value" in true|false) ;; *) value=unset ;; esac
-        [[ "$value" == true && "$prior" -eq 1 ]] && value=unset
+        case "$value" in true|false) ;; *) value="unset" ;; esac
+        [[ "$value" == true && "$prior" -eq 1 ]] && value="unset"
         printf '%s\t%s\n' "$label" "$value" >> "$ORIG_FILE"
     done
     chmod 644 "$ORIG_FILE" 2>/dev/null || true
@@ -621,8 +636,8 @@ if [[ "$user_mode" -eq 1 ]]; then
     exit 0
 fi
 
-mode=patch
-[[ "$enable" -eq 1 ]] && mode=enable
+mode="patch"
+[[ "$enable" -eq 1 ]] && mode="enable"
 todo=$(jobs_needing "" "$mode" $present)
 debug "needs attention in the running snapshot: [$(echo $todo)]"
 

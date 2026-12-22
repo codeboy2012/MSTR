@@ -4,6 +4,39 @@ Tags match `install.sh --version` (installer version and commit). `install.sh --
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible.
 
+## v1.10.0 — 2026-12-22
+
+### Added
+
+- `mstr status`: one screen with the mode, scope, patch state, reboot owed,
+  active pause and any unknown Screen Time jobs.
+- `install.sh --user=<uid>`: per-account mode for another real account instead
+  of the one that ran the installer.
+- The boot daemon logs `warning: unknown Screen Time job ...` when a macOS
+  update runs a Screen Time job under a label MSTR does not know.
+- `tests/setup.sh`: runs `install.sh` in a sandbox as Setup Assistant (no
+  account, `_mbsetupuser` or `Setup Assistant.app`, stubbed reboot command) and
+  checks that only Setup Assistant reboots. `MSTR_REBOOT` and
+  `MSTR_REBOOT_DELAY` move that command and its delay for tests.
+- `tests/i_flow.py`: drives `i` through a pty (unpack, `</dev/tty` reattach,
+  both questions, log, temp cleanup, download and checksum errors).
+- `tests/ask_mode.py --no-users`: checks that the mode question is skipped on a
+  terminal when no account exists yet.
+- CI: `.github/workflows/tests.yml` runs `bash -n`, ShellCheck and
+  `tests/run.sh` on a macOS runner for each push and pull request.
+- Tags v1.9.0 to v1.9.3 and v1.10.0, matching the versions in `install.sh`.
+
+### Changed
+
+- `i` downloads a fixed release tarball (v1.10.0), checks its SHA-256 before
+  running it, removes its temp dir on exit, keeps the output in
+  `/tmp/mstr-install.log`, and accepts a local tarball for downloads without
+  network (`bash i /path/to/v1.10.0.tar.gz`).
+
+### Fixed
+
+- `i` no longer leaves `/tmp/mstr.<pid>` behind.
+
 ## v1.9.3 — 2026-12-22
 
 ### Fixed

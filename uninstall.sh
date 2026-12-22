@@ -310,10 +310,7 @@ else
     # --enable --check exits 0 when nothing is switched off any more, 1 when at
     # least one job still is. Test it the same way the patch library documents, so
     # the note and the reboot warning match what the run actually does.
-    if bash "$PATCH_SRC" --global --enable --check --scope="$scope" >/dev/null 2>&1; then
-        still_off=0
-    else
-        still_off=1
+    if ! bash "$PATCH_SRC" --global --enable --check --scope="$scope" >/dev/null 2>&1; then
         blue "  [..] jobs are still off in this snapshot; resealing one with them enabled"
     fi
 

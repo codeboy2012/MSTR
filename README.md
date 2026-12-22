@@ -86,9 +86,21 @@ Or, in one line:
 curl -L github.com/codeboy2012/MSTR/raw/main/i | sudo bash
 ```
 
-It downloads the repo to a temp dir, checks the prerequisites, asks
-system-wide or this account only, asks the same questions, applies the patch,
-and reboots for you only in Setup Assistant.
+It downloads one fixed release tarball (tag `v1.10.0`), checks its SHA-256,
+unpacks it to a temp dir, runs the checks, asks system-wide or this account
+only, asks the same questions, applies the patch, reboots for you only in Setup
+Assistant, and removes the temp dir when it is done. The output is kept in
+`/tmp/mstr-install.log` for Console.
+
+No network, or a download failure? On another Mac download
+`https://github.com/codeboy2012/MSTR/archive/refs/tags/v1.10.0.tar.gz` and copy
+it, plus this `i` file, over on a USB stick. Then run:
+
+```bash
+sudo bash /Volumes/USB/i /Volumes/USB/v1.10.0.tar.gz
+```
+
+In Setup Assistant (root shell): `bash /Volumes/USB/i /Volumes/USB/v1.10.0.tar.gz`.
 
 The installer pulls the newest commit before doing anything, checks the
 prerequisites, asks what to switch off, shows one warning you must answer with
@@ -107,6 +119,7 @@ sudo bash install.sh --scope=everything   # answer without being asked
 sudo bash install.sh --list               # every service MSTR can touch
 sudo bash install.sh --ui                 # open the terminal app and apply
 sudo bash install.sh --per-user           # this account only, even with one account
+sudo bash install.sh --user=502           # per-account mode for the account with uid 502
 sudo bash install.sh --global             # force system-wide with several accounts
 sudo bash install.sh --ask-mode           # ask system-wide or this account first
 bash install.sh --ios                     # iPhone/iPad profile, no root, no reboot
@@ -165,7 +178,11 @@ this Mac.
    ```
 
    It downloads MSTR, checks the prerequisites, asks the same choice 1-6 as
-   the normal installer, applies it, and reboots the Mac for you.
+   the normal installer, applies it, and reboots the Mac for you. If it stops,
+   open Console (**Control + Option + Command + C**) and read
+   `/tmp/mstr-install.log`. If Setup Assistant has no network, use the USB
+   route under [Install](#install): copy the `v1.10.0.tar.gz` file and `i` from
+   another Mac, then run `bash /Volumes/USB/i /Volumes/USB/v1.10.0.tar.gz`.
 4. After the reboot, finish Setup Assistant. Skip the Apple Account when it
    asks, and create the computer account as a local account. Then sign in to
    your Apple Account in System Settings.
@@ -371,6 +388,7 @@ file keep working if the clone is moved or deleted:
 | `mstr pause 2h --dry-run` | show what that would do, change nothing |
 | `sudo mstr resume` | end a pause early |
 | `mstr ios` | write the iPhone/iPad profile to `~/Desktop` |
+| `mstr status` | one screen: mode, scope, patch state, reboot owed, pause, and unknown Screen Time jobs |
 | `mstr --log` | daemon log tail, last exit code, pending reboot, active pause (per-account: points at the unified log) |
 | `mstr --list-jobs` | the catalogue, with scopes |
 
@@ -387,6 +405,13 @@ daemon simply patches again.
 it shows the last 25 lines of `/var/log/disable-screentime.log`, the daemon's
 last exit code, whether a reboot is still owed and until when a pause runs. The
 log rolls over to `.1` at 256 KiB.
+
+`mstr status` needs no root and prints the answers in one screen. If a macOS
+update adds or renames a Screen Time job, the boot daemon writes a
+`warning: unknown Screen Time job ...` line to its log on every run, and
+`mstr status` lists those jobs under `audit`. `--audit` (used by the installer
+and the daemon) finds them by looking for the catalogue's binaries under a
+label MSTR does not know.
 
 ---
 
@@ -513,9 +538,10 @@ Per-account mode cannot reach the two shared system daemons
 system domain, so switching them off would affect every account. They stay
 running, which also means enforcement that goes through them may survive.
 
-`--global` and `--per-user` choose the mode explicitly. Moving between the two
-needs `uninstall.sh` first, because the sealed patch affects every account until
-it is undone.
+`--global` and `--per-user` choose the mode explicitly. `--user=<uid>` targets
+another real account in per-account mode (`dscl . -list /Users UniqueID` prints
+the uid). Moving between the two needs `uninstall.sh` first, because the sealed
+patch affects every account until it is undone.
 
 ---
 
@@ -548,8 +574,15 @@ every key the terminal app understands — driven through a real pty under
 `diskutil`, `mount`, `bless`, `id` and `launchctl`, a temporary volume and a
 fixture APFS layout, so a second install, a non-snapshot boot, every seal form,
 per-account overrides and the renamed-job audit are exercised without touching
-this Mac. `tests/shellcheck.sh` runs ShellCheck when it is installed and reports
-SKIP when it is not.
+this Mac. `tests/setup.sh` runs a copy of `install.sh` as Setup Assistant would:
+no real account, `_mbsetupuser` on the console or `Setup Assistant.app`
+running, a stubbed reboot command, and the check that only Setup Assistant
+reboots. `tests/ask_mode.py` and `tests/i_flow.py` drive `--ask-mode` and the
+one-line installer through a pty. `tests/shellcheck.sh` runs ShellCheck when it
+is installed and reports SKIP when it is not.
+
+`.github/workflows/tests.yml` runs `bash -n`, ShellCheck and `tests/run.sh`
+(the suite and every sandbox) on a macOS runner for each push and pull request.
 
 ---
 
@@ -674,8 +707,12 @@ bin/mstr                       the installed command: app, apply, pause/resume, 
 tests/run.sh                   the regression suite (no root)
 tests/pause_resume.sh          the pause/resume path in a fake-root sandbox
 tests/patch_sandbox.sh         the patch itself against a simulated Mac
+tests/setup.sh                 the Setup Assistant path in a sandbox (fake reboot)
 tests/tui_keys.py              pty driver for the terminal-app checks
+tests/ask_mode.py              pty driver for install.sh --ask-mode
+tests/i_flow.py                pty driver for the one-line installer i
 tests/shellcheck.sh            ShellCheck, skipped when not installed
+.github/workflows/tests.yml    CI: bash -n, ShellCheck and tests/run.sh on macOS
 CHANGELOG.md                   what changed in each release, with tags
 ```
 

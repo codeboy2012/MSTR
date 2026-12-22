@@ -4,7 +4,7 @@
 #
 #     sudo bash install.sh [--debug] [--check] [--version] [--no-pull]
 #                          [--scope=...] [--manual] [--jobs=...] [--list] [--ui]
-#                          [--global|--per-user] [--ask-mode] [--ios] [--out=FILE]
+#                          [--global|--per-user|--user=<uid>] [--ask-mode] [--ios] [--out=FILE]
 #
 # Does everything it can in one run: checks the two macOS prerequisites,
 # installs or refreshes the patch script and the boot daemon, applies the patch
@@ -46,6 +46,8 @@
 #              this account (per-account) before the checks. The automatic
 #              choice is the default, and the question is skipped when no
 #              account exists yet (Setup Assistant).
+#   --user=<uid>  per-account mode for that account, not the one that ran this
+#              installer. The uid is the one `dscl . -list /Users UniqueID` prints.
 #   --ref=<tag>  install exactly this tag: no pull, and refuse to run if the
 #              clone is not already on it, so a known-good release is repeatable.
 #   --allow-managed  continue on an MDM-enrolled Mac. Without it the installer
@@ -78,10 +80,15 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-VERSION="1.9.3"
+VERSION="1.10.0"
 # safe.directory only for this one path: as root, git otherwise refuses a
 # user-owned repo with "dubious ownership" and the stamp would read "unknown".
 COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+
+# The Setup Assistant path reboots once the new snapshot is sealed. Tests move
+# the command and drop the delay so the sandbox never reboots this Mac.
+REBOOT_CMD="${MSTR_REBOOT:-/sbin/reboot}"
+REBOOT_DELAY="${MSTR_REBOOT_DELAY:-5}"
 
 SCRIPT_DEST="/Library/Scripts/disable-screentime.sh"
 DAEMON_DEST="/Library/LaunchDaemons/com.disable-screentime.plist"
@@ -120,6 +127,7 @@ manual_jobs=""
 allow_managed=0
 ref=""
 mode_request=""
+user_request=""
 ask_mode=0
 ios_profile=0
 ios_out=""
@@ -140,6 +148,7 @@ for arg in "$@"; do
         --removable) ios_lock=--removable ;;
         --global)  mode_request=global ;;
         --per-user) mode_request=user ;;
+        --user=*)  mode_request=user; user_request=${arg#--user=} ;;
         --ask-mode) ask_mode=1 ;;
         --allow-managed) allow_managed=1 ;;
         --ref=*)   ref=${arg#--ref=} ;;
@@ -149,7 +158,7 @@ for arg in "$@"; do
             red "Unknown option: $arg"
             echo "usage: sudo bash $0 [--debug] [--check] [--version] [--no-pull] [--ui] [--list] [--manual]"
             echo "       [--scope=all|screentime|family|signout|everything|custom] [--jobs=label,label]"
-            echo "       [--global|--per-user] [--ask-mode] [--ios [--out=FILE|--print]]"
+            echo "       [--global|--per-user|--user=<uid>] [--ask-mode] [--ios [--out=FILE|--print]]"
             exit 1
             ;;
     esac
@@ -158,6 +167,10 @@ case "$scope" in
     ""|all|screentime|family|signout|everything|custom) ;;
     *) red "Invalid scope: $scope (use all, screentime, family, signout, everything or custom)"; exit 1 ;;
 esac
+if [[ -n "$user_request" && ! "$user_request" =~ ^[0-9]+$ ]]; then
+    red "Invalid --user value: $user_request (use the account's numeric uid)"
+    exit 2
+fi
 # --ref pins a release: never pull away from it, and refuse to run when the
 # clone is somewhere else, so "the version that worked" can be reproduced.
 if [[ -n "$ref" ]]; then
@@ -408,7 +421,7 @@ scope_label() {
 # Prints "TYPE|AGE|FIRSTNAME" and returns 0 only for a CHILD/TEEN account that
 # is not the organizer, otherwise prints nothing and returns 1.
 family_minor() {
-    local p="${1:-$HOME/Library/Caches/FamilyCircle/CircleCache.plist}"
+    local p="$HOME/Library/Caches/FamilyCircle/CircleCache.plist"
     [[ -r "$p" ]] || return 1
     plutil -p "$p" 2>/dev/null | awk '
         /"age-category" =>/              { sub(/^.*=> /, ""); gsub(/"/, ""); cat = $0 }
@@ -606,6 +619,16 @@ fi
 me="${SUDO_USER:-$(stat -f '%Su' /dev/console 2>/dev/null || id -un)}"
 case "$me" in ""|root|loginwindow) me="$(id -un)" ;; esac
 target_uid="$(uid_for "$me")"
+# --user=<uid>: act on that account instead of the one that ran this installer.
+if [[ -n "$user_request" ]]; then
+    target_uid="$user_request"
+    me="$(dscl . -list /Users UniqueID 2>/dev/null | awk -v u="$user_request" '$2 == u { print $1; exit }')"
+    if [[ -z "$me" || "$target_uid" -lt 501 || "$target_uid" -ge 65534 || "$me" == Guest ]]; then
+        red "  [fail] --user=$user_request is not a real local account"
+        dim "         list uids with: dscl . -list /Users UniqueID"
+        exit 2
+    fi
+fi
 real_user_list="$(real_users | tr '\n' ' ' | sed 's/ *$//')"
 real_user_count=$(real_users | grep -c . || true)
 if [[ "$mode_request" == global ]]; then
@@ -1171,7 +1194,7 @@ echo
 unknown_jobs="$(bash "$SCRIPT_DEST" --audit 2>/dev/null || true)"
 if [[ -n "$unknown_jobs" ]]; then
     red "  [..] this macOS runs Screen Time jobs MSTR has no record of:"
-    while IFS=$'\t' read -r unknown_label unknown_exec; do
+    while IFS=$'\t' read -r unknown_label _; do
         [[ -n "$unknown_label" ]] && dim "       $unknown_label"
     done <<<"$unknown_jobs"
     red "       They are still running. Update MSTR for this macOS version."
@@ -1193,7 +1216,8 @@ debug "finished with status 0"
 # Setup Assistant only: reboot so the new, sealed snapshot is the one that
 # boots. A normal install never gets here with setup_session=1.
 if [[ "$setup_session" -eq 1 && "$mode" == global && "$patched" -eq 0 ]]; then
-    sleep 5
+    sleep "$REBOOT_DELAY"
     sync
-    /sbin/reboot
+    read -r -a reboot_argv <<<"$REBOOT_CMD"
+    "${reboot_argv[@]}"
 fi

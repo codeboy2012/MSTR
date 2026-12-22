@@ -163,7 +163,7 @@ count_sel() {
 }
 
 draw() {
-    local h w rows i row idx title label state pad plan_n on_n v dashes
+    local h w rows i idx title label state pad plan_n on_n v dashes
     h=${LINES:-$(tput lines 2>/dev/null || echo 24)}
     w=${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}
     (( w < 62 )) && w=62

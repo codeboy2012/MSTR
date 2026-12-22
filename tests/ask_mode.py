@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Drive install.sh --ask-mode through a pty.
 
-Usage: ask_mode.py [--patched] REPO [PROMPT=ANSWER ...]
+Usage: ask_mode.py [--patched] [--no-users] REPO [PROMPT=ANSWER ...]
 Builds a throwaway repo with faked root, one real account and a stub
 disable-screentime.sh, runs install.sh --no-pull --ask-mode in a pty, and sends
 each ANSWER when PROMPT shows up in the output (in order). With --patched the
-stub's --global --check says the Mac is already patched system-wide. Prints the
-installer output and exits with its exit code. Nothing on this Mac is changed.
+stub's --global --check says the Mac is already patched system-wide. With
+--no-users there is no real account and _mbsetupuser is on the console, like
+Setup Assistant. Prints the installer output and exits with its exit code.
+Nothing on this Mac is changed.
 """
 import os
 import pty
@@ -19,6 +21,9 @@ import time
 args = sys.argv[1:]
 patched = bool(args) and args[0] == "--patched"
 if patched:
+    args = args[1:]
+no_users = bool(args) and args[0] == "--no-users"
+if no_users:
     args = args[1:]
 repo, steps = args[0], args[1:]
 pending = []
@@ -53,9 +58,14 @@ stubs = {
     "id": '#!/bin/bash\n'
           'if [ "${1:-}" = "-u" ] && [ $# -eq 1 ]; then echo 0; '
           'else exec /usr/bin/id "$@"; fi\n',
-    # One real account, no matter what this Mac really has.
-    "dscl": '#!/bin/bash\n'
-            'printf "%s %s\\n" "$(/usr/bin/id -un)" "$(/usr/bin/id -u)"\n',
+    # One real account, no matter what this Mac really has; none with --no-users.
+    "dscl": ('#!/bin/bash\nprintf "_mbsetupuser 248\\nroot 0\\n"\n' if no_users else
+             '#!/bin/bash\nprintf "%s %s\\n" "$(/usr/bin/id -un)" "$(/usr/bin/id -u)"\n'),
+    "stat": '#!/bin/bash\n'
+            'if [ "${1:-}" = "-f" ] && [ "${3:-}" = "/dev/console" ]; then '
+            'echo "${MSTR_TEST_CONSOLE:-$(/usr/bin/id -un)}"; exit 0; fi\n'
+            'exec /usr/bin/stat "$@"\n',
+    "pgrep": '#!/bin/bash\nexit 1\n',
     "csrutil": '#!/bin/bash\n'
                'case "$*" in\n'
                '  *authenticated-root*) echo "Authenticated Root status: disabled" ;;\n'
@@ -77,6 +87,8 @@ if pid == 0:
     os.environ["MSTR_PREFS"] = prefs
     os.environ["MSTR_SYSTEM_LIBRARY"] = syslib
     os.environ["TERM"] = "xterm"
+    if no_users:
+        os.environ["MSTR_TEST_CONSOLE"] = "_mbsetupuser"
     os.chdir(fake)
     os.execv("/bin/bash", ["/bin/bash", os.path.join(fake, "install.sh"),
                            "--no-pull", "--ask-mode"])

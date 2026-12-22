@@ -1,0 +1,22 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ShellCheck
+        run: brew install shellcheck
+      - name: Syntax check
+        run: |
+          for f in install.sh uninstall.sh i lib/*.sh bin/mstr tests/*.sh; do
+            /bin/bash -n "$f" || exit 1
+          done
+      - name: ShellCheck
+        run: tests/shellcheck.sh
+      - name: Tests and sandboxes
+        run: bash tests/run.sh

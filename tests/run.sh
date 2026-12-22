@@ -29,7 +29,7 @@ printf 'MSTR tests -- /bin/bash %s\n' "$(/bin/bash -c 'echo $BASH_VERSION')"
 
 # ---------------------------------------------------------------------------
 section "syntax"
-for f in install.sh uninstall.sh i lib/*.sh bin/mstr tests/run.sh tests/pause_resume.sh tests/patch_sandbox.sh tests/shellcheck.sh; do
+for f in install.sh uninstall.sh i lib/*.sh bin/mstr tests/run.sh tests/pause_resume.sh tests/patch_sandbox.sh tests/setup.sh tests/shellcheck.sh; do
     [[ -f "$f" ]] || continue
     if "$SH" -n "$f" 2>"$TMP/err"; then ok "bash -n $f"; else bad "bash -n $f: $(head -1 "$TMP/err")"; fi
 done
@@ -38,8 +38,8 @@ for p in lib/*.plist; do
     if plutil -lint "$p" >/dev/null 2>&1; then ok "plutil -lint $p"; else bad "plutil -lint $p"; fi
 done
 if command -v python3 >/dev/null 2>&1; then
-    python3 -m py_compile tests/tui_keys.py tests/ask_mode.py >/dev/null 2>&1 && ok "py_compile tests/tui_keys.py tests/ask_mode.py" \
-        || bad "py_compile tests/tui_keys.py tests/ask_mode.py"
+    python3 -m py_compile tests/tui_keys.py tests/ask_mode.py tests/i_flow.py >/dev/null 2>&1 && ok "py_compile tests/ask_mode.py tests/i_flow.py tests/tui_keys.py" \
+        || bad "py_compile tests/ask_mode.py tests/i_flow.py tests/tui_keys.py"
 else
     skip "python3 not installed (pty key tests skipped)"
 fi
@@ -243,6 +243,16 @@ grep -q 'mode: per-account' "$TMP/forced.out" \
     && ok "--per-user forces per-account mode" \
     || bad "--per-user did not take effect"
 
+# --user=<uid> targets another real account in per-account mode.
+PATH="$TMP/bin-users:$PATH" MSTR_PREFS="$PU_PREFS" MSTR_SYSTEM_LIBRARY="$PU_SYSLIB" \
+    "$SH" install.sh --no-pull --check --scope=all --user=502 >"$TMP/useropt.out" 2>&1 || true
+grep -q 'mode: per-account (alex only)' "$TMP/useropt.out" \
+    && ok "--user=<uid> targets that account" \
+    || bad "--user=<uid> did not target alex"
+"$SH" install.sh --no-pull --check --scope=all --user=nobody >"$TMP/userbad.out" 2>&1
+[[ $? -eq 2 ]] && ok "--user with a non-numeric uid exits 2" \
+    || bad "--user=nobody was not rejected"
+
 # --ask-mode: picking "This account only" on a Mac already patched system-wide
 # must hit the guard after the prompt. The first guard runs with the default,
 # which is system-wide on this one-account fake Mac, so only the second guard
@@ -284,8 +294,34 @@ if command -v python3 >/dev/null 2>&1; then
     else
         bad "--ask-mode: this-account / manual 1-6 flow failed (exit $rc)"
     fi
+
+    # Setup Assistant: no account, so the mode question is skipped even on a
+    # terminal and the scope question comes first.
+    out=$(python3 tests/ask_mode.py --no-users "$PWD" "Choose 1-6=3" \
+        "Type yes to continue=n" 2>&1)
+    rc=$?
+    if [[ "$rc" -eq 1 ]] && ! grep -q 'Choose 1-2' <<<"$out" \
+       && grep -q 'What should MSTR disable?' <<<"$out" \
+       && grep -q 'system-wide (every account)' <<<"$out" \
+       && grep -q 'Cancelled -- nothing was changed' <<<"$out"; then
+        ok "--ask-mode: no account skips the mode question on a terminal"
+    else
+        bad "--ask-mode: no-account flow failed (exit $rc)"
+    fi
+
+    # The one-line installer i itself: unpack, </dev/tty reattach, prompts, log,
+    # temp cleanup, and the download/checksum error messages.
+    out=$(python3 tests/i_flow.py "$PWD" 2>&1)
+    rc=$?
+    n=$(printf '%s\n' "$out" | grep -c '^  ok')
+    if [[ "$rc" -eq 0 ]]; then
+        ok "one-line installer pty ($n checks)"
+    else
+        bad "one-line installer pty ($n checks passed)"
+        printf '%s\n' "$out" | grep -E '^  (FAIL|skip)' | sed 's/^/        /'
+    fi
 else
-    skip "ask-mode pty tests (python3 missing)"
+    skip "ask-mode and one-line pty tests (python3 missing)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -383,6 +419,55 @@ rc=$?
     && ok "mstr pause --dry-run previews without root" || bad "mstr pause --dry-run failed: $out"
 bash bin/mstr pause nonsense --dry-run >/dev/null 2>&1
 [[ $? -eq 1 ]] && ok "mstr pause rejects a bad duration" || bad "mstr pause accepted a bad duration"
+
+# ---------------------------------------------------------------------------
+section "setup assistant sandbox"
+out=$("$SH" tests/setup.sh 2>&1)
+rc=$?
+n=$(printf '%s\n' "$out" | grep -c '^  ok')
+if [[ "$rc" -eq 0 ]]; then
+    ok "setup assistant sandbox ($n checks)"
+else
+    bad "setup assistant sandbox ($n checks passed)"
+    printf '%s\n' "$out" | grep -E '^  FAIL' | sed 's/^/        /'
+fi
+
+# ---------------------------------------------------------------------------
+section "mstr status"
+mkdir -p "$TMP/status/bin" "$TMP/status/lib" "$TMP/status/prefs" "$TMP/status/daemons"
+cp bin/mstr "$TMP/status/bin/mstr"
+cat > "$TMP/status/lib/disable-screentime.sh" <<'STUB'
+#!/bin/bash
+case " $* " in
+    *" --check "*) exit "${MSTR_TEST_CHECK_RC:-0}" ;;
+    *" --audit "*)
+        if [[ "${MSTR_TEST_AUDIT:-1}" == 1 ]]; then
+            printf 'com.apple.newthing\t/usr/libexec/newthingd\n'
+            exit 1
+        fi
+        exit 0 ;;
+esac
+exit 0
+STUB
+printf 'global\n' > "$TMP/status/prefs/com.disable-screentime.mode"
+printf 'all\n' > "$TMP/status/prefs/com.disable-screentime.scope"
+printf 'pending=1\n' > "$TMP/status/prefs/com.disable-screentime.state"
+ST="PATH=/usr/bin:/bin:/usr/sbin:/sbin MSTR_PREFS=$TMP/status/prefs MSTR_LAUNCHDAEMONS=$TMP/status/daemons"
+out=$(env $ST bash "$TMP/status/bin/mstr" status 2>&1)
+rc=$?
+[[ "$rc" -eq 0 ]] && ok "mstr status runs without root" || bad "mstr status exited $rc"
+grep -q 'mode:    system-wide' <<<"$out" && ok "status shows system-wide mode" || bad "status mode line missing"
+grep -q 'scope:   all' <<<"$out" && ok "status shows the saved scope" || bad "status scope line missing"
+grep -q 'patch:   applied in the running snapshot' <<<"$out" && ok "status shows the patch state" || bad "status patch line missing"
+grep -q 'reboot:  pending' <<<"$out" && ok "status shows a pending reboot" || bad "status reboot line missing"
+grep -q 'com.apple.newthing' <<<"$out" && ok "status lists unknown Screen Time jobs" || bad "status did not list the unknown job"
+printf 'user\n' > "$TMP/status/prefs/com.disable-screentime.mode"
+printf '502\n' > "$TMP/status/prefs/com.disable-screentime.uid"
+printf 'pending=0\n' > "$TMP/status/prefs/com.disable-screentime.state"
+out=$(env $ST MSTR_TEST_CHECK_RC=1 MSTR_TEST_AUDIT=0 bash "$TMP/status/bin/mstr" status 2>&1)
+grep -q 'mode:    per-account (uid 502)' <<<"$out" && ok "status shows per-account mode and uid" || bad "status per-account mode line missing"
+grep -q 'patch:   not applied for this account' <<<"$out" && ok "status says the account is not patched" || bad "status per-account patch line missing"
+grep -q 'audit:   no unknown Screen Time jobs' <<<"$out" && ok "status reports a clean audit" || bad "status clean audit line missing"
 
 # ---------------------------------------------------------------------------
 section "pause/resume sandbox"

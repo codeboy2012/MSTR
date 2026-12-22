@@ -13,6 +13,7 @@
 #                          the expiry (30m, 2h, 1d, 90s)
 #   sudo mstr resume       end a pause early
 #   mstr ios               write the iPhone/iPad profile to ~/Desktop
+#   mstr status            one screen: mode, scope, patch state, audit result
 #   mstr --log             last lines of the boot daemon log and its state
 #
 # Exit codes: 0 = done, 1 = error (including "needs root").
@@ -74,6 +75,7 @@ mstr -- see and control what MSTR has switched off.
   sudo mstr resume         end a pause early
   mstr ios                 write the iPhone/iPad profile, ready to AirDrop
   mstr ios --out=FILE      write it somewhere else
+  mstr status              mode, scope, patch state, pause and unknown jobs
   mstr --log               boot daemon log and state
   mstr --list-jobs         every service, its scopes and what it is
   mstr --help              this text
@@ -156,6 +158,56 @@ show_log() {
     fi
     if [[ -f "$PAUSE_FILE" ]]; then
         dim "paused until $(date -r "$(tr -dc '0-9' < "$PAUSE_FILE")" '+%Y-%m-%d %H:%M' 2>/dev/null)"
+    fi
+}
+
+# One screen with the answers people ask for: which mode, which scope, is the
+# patch in this boot, is a reboot owed, is a pause on, and has a macOS update
+# added a Screen Time job MSTR has no record of. Read-only, no root.
+do_status() {
+    local mode scope msg audit_out n uarg
+    mode=$(saved_mode)
+    [[ -n "$mode" ]] || mode=global
+    scope=$(saved_scope)
+    uarg=$(user_arg)
+    if [[ "$mode" == user ]]; then
+        printf 'mode:    per-account (uid %s)\n' "$(saved_uid)"
+    else
+        printf 'mode:    system-wide (every account)\n'
+    fi
+    printf 'scope:   %s\n' "$scope"
+    if [[ "$mode" == user ]]; then
+        if [[ -n "$uarg" ]] && bash "$LIB" "$uarg" --check --scope="$scope" >/dev/null 2>&1; then
+            printf 'patch:   applied for this account\n'
+        else
+            printf 'patch:   not applied for this account\n'
+        fi
+    else
+        if bash "$LIB" --global --check --scope="$scope" >/dev/null 2>&1; then
+            printf 'patch:   applied in the running snapshot\n'
+        else
+            printf 'patch:   not applied in the running snapshot\n'
+        fi
+    fi
+    if [[ -f "$STATE_FILE" ]] && grep -q '^pending=1' "$STATE_FILE" 2>/dev/null; then
+        printf 'reboot:  pending (a sealed snapshot is waiting)\n'
+    else
+        printf 'reboot:  not needed\n'
+    fi
+    if [[ -f "$PAUSE_FILE" ]]; then
+        printf 'pause:   until %s\n' "$(date -r "$(tr -dc '0-9' < "$PAUSE_FILE")" '+%Y-%m-%d %H:%M' 2>/dev/null)"
+    else
+        printf 'pause:   none\n'
+    fi
+    audit_out=$(bash "$LIB" --audit 2>/dev/null || true)
+    if [[ -n "$audit_out" ]]; then
+        n=$(printf '%s\n' "$audit_out" | grep -c .)
+        printf 'audit:   %s unknown job(s) still running (update MSTR):\n' "$n"
+        while IFS=$'\t' read -r msg _; do
+            [[ -n "$msg" ]] && printf '         %s\n' "$msg"
+        done <<<"$audit_out"
+    else
+        printf 'audit:   no unknown Screen Time jobs\n'
     fi
 }
 
@@ -317,6 +369,9 @@ case "${1:-}" in
         ;;
     --log|log)
         show_log
+        ;;
+    status)
+        do_status
         ;;
     --list-jobs|list)
         bash "$LIB" --list | awk -F'\t' 'BEGIN { printf "%-7s %-34s %-30s %s\n", "KIND", "LABEL", "SCOPES", "WHAT IT IS" }

@@ -2,18 +2,63 @@
 # MSTR one-line installer.
 #   Setup Assistant (as root):  curl -L github.com/codeboy2012/MSTR/raw/main/i | bash
 #   On a Mac (admin account):   curl -L github.com/codeboy2012/MSTR/raw/main/i | sudo bash
-# Downloads the repo to a temp dir, then runs install.sh with the mode question
-# (system-wide or this account only) and the usual choices. stdin is moved back
-# to the terminal so the questions can read your answers.
-url=https://github.com/codeboy2012/MSTR/archive/refs/heads/main.tar.gz
-d=/tmp/mstr.$$
-fail() {
-    echo "MSTR: could not download or unpack the installer from $url" >&2
-    echo "MSTR: check the network connection, then run the command again." >&2
+# Downloads one fixed release tarball, checks its SHA-256, unpacks it to a temp
+# dir, then runs install.sh with the mode question (system-wide or this account
+# only) and the usual choices. stdin is moved back to the terminal so the
+# questions can read your answers. The temp dir is removed on exit; the output
+# is kept in /tmp/mstr-install.log (open it with Console).
+#
+# No network in Setup Assistant? Download the tarball on another Mac, copy it
+# over on a USB stick, then run:
+#   bash i /path/to/v1.10.0.tar.gz
+tag=v1.10.0
+url="https://github.com/codeboy2012/MSTR/archive/refs/tags/$tag.tar.gz"
+sha=""
+log="${MSTR_LOG:-/tmp/mstr-install.log}"
+
+local_src=""
+d=$(mktemp -d "${TMPDIR:-/tmp}/mstr.XXXXXX") || {
+    echo "MSTR: could not create a temp dir" >&2
     exit 1
 }
-mkdir -p "$d" || fail
+cleanup() { rm -rf "$d"; }
+trap cleanup EXIT
+
+fail() {
+    echo "MSTR: $1" >&2
+    if [[ -n "$local_src" ]]; then
+        echo "MSTR: file: $local_src" >&2
+    else
+        echo "MSTR: download URL: $url" >&2
+        echo "MSTR: with no network, download that file on another Mac, copy it over," >&2
+        echo "MSTR: and run: bash i /path/to/$tag.tar.gz" >&2
+    fi
+    exit 1
+}
+
+if [[ -n "${1:-}" && -f "${1:-}" ]]; then
+    local_src="$1"
+    shift
+    src="$local_src"
+else
+    src="$d/$tag.tar.gz"
+    curl -fsSL "$url" -o "$src" || fail "could not download the installer"
+    if [[ -n "$sha" ]]; then
+        actual=$(shasum -a 256 "$src" | awk '{print $1}')
+        [[ "$actual" == "$sha" ]] || fail "downloaded file does not match the expected SHA-256"
+    fi
+fi
+tar xzf "$src" -C "$d" || fail "could not unpack the installer"
+installer=""
+for f in "$d"/MSTR-*/install.sh; do
+    if [[ -f "$f" ]]; then installer="$f"; break; fi
+done
+[[ -n "$installer" ]] || fail "the archive has no MSTR install.sh"
+
 set -o pipefail
-curl -Ls "$url" | tar xz -C "$d" || fail
-[[ -f "$d/MSTR-main/install.sh" ]] || fail
-exec bash "$d/MSTR-main/install.sh" --ask-mode </dev/tty
+bash "$installer" --ask-mode "$@" </dev/tty 2>&1 | tee "$log"
+rc=${PIPESTATUS[0]}
+if [[ "$rc" -ne 0 ]]; then
+    echo "MSTR: the installer stopped (exit $rc). Log: $log" >&2
+fi
+exit "$rc"

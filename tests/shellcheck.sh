@@ -16,4 +16,4 @@ if ! command -v shellcheck >/dev/null 2>&1; then
 fi
 
 shellcheck -s bash -S warning \
-    install.sh uninstall.sh lib/disable-screentime.sh lib/mstr-tui.sh bin/mstr
+    install.sh uninstall.sh i lib/disable-screentime.sh lib/mstr-tui.sh bin/mstr
