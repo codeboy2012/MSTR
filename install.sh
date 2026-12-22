@@ -78,7 +78,7 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-VERSION="1.9.2"
+VERSION="1.9.3"
 # safe.directory only for this one path: as root, git otherwise refuses a
 # user-owned repo with "dubious ownership" and the stamp would read "unknown".
 COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -630,14 +630,19 @@ old_uid=""
 [[ -r "$UID_FILE" ]] && old_uid=$(tr -dc '0-9' < "$UID_FILE" 2>/dev/null || true)
 
 # Switching from the sealed patch to per-account cannot be done by this run:
-# the volume patch already affects every account until it is undone.
-if [[ "$mode" == user ]] \
-   && bash "$SRC_DIR/lib/disable-screentime.sh" --global --check --scope="$scope" >/dev/null 2>&1; then
-    red "  [fail] this Mac is already patched system-wide, so other accounts are affected"
-    dim "         Per-account mode cannot undo that. Run: sudo bash uninstall.sh"
-    dim "         reboot, then run this installer again."
-    exit 1
-fi
+# the volume patch already affects every account until it is undone. It runs
+# before and after choose_mode: the default can be system-wide and the prompt
+# can then switch to per-account.
+system_wide_guard() {
+    if [[ "$mode" == user ]] \
+       && bash "$SRC_DIR/lib/disable-screentime.sh" --global --check --scope="$scope" >/dev/null 2>&1; then
+        red "  [fail] this Mac is already patched system-wide, so other accounts are affected"
+        dim "         Per-account mode cannot undo that. Run: sudo bash uninstall.sh"
+        dim "         reboot, then run this installer again."
+        exit 1
+    fi
+}
+system_wide_guard
 
 # Setup Assistant has no real local account yet and its Terminal runs as
 # _mbsetupuser. That is the one place the installer reboots by itself, so the
@@ -843,6 +848,7 @@ fi
 
 if [[ "$ask_mode" -eq 1 && "$check_only" -eq 0 && -z "$mode_request" && -t 0 ]]; then
     choose_mode
+    system_wide_guard
 fi
 
 # ---------------------------------------------------------------------------

@@ -4,6 +4,17 @@ Tags match `install.sh --version` (installer version and commit). `install.sh --
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible.
 
+## v1.9.3 — 2026-12-22
+
+### Fixed
+
+- `install.sh --ask-mode`: choosing "This account only" (2) now re-runs the
+  "already patched system-wide" guard after the prompt. Before, the guard ran
+  only with the automatic choice, so on a one-account Mac already patched
+  system-wide the per-account choice skipped it.
+- The one-line installer `i` prints a short error with the download URL when
+  the download or unpack fails, instead of exiting silently.
+
 ## v1.9.2 — 2026-12-22
 
 ### Added

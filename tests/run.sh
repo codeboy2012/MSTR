@@ -38,8 +38,8 @@ for p in lib/*.plist; do
     if plutil -lint "$p" >/dev/null 2>&1; then ok "plutil -lint $p"; else bad "plutil -lint $p"; fi
 done
 if command -v python3 >/dev/null 2>&1; then
-    python3 -m py_compile tests/tui_keys.py >/dev/null 2>&1 && ok "py_compile tests/tui_keys.py" \
-        || bad "py_compile tests/tui_keys.py"
+    python3 -m py_compile tests/tui_keys.py tests/ask_mode.py >/dev/null 2>&1 && ok "py_compile tests/tui_keys.py tests/ask_mode.py" \
+        || bad "py_compile tests/tui_keys.py tests/ask_mode.py"
 else
     skip "python3 not installed (pty key tests skipped)"
 fi
@@ -242,6 +242,51 @@ MSTR_PREFS="$PU_PREFS" MSTR_SYSTEM_LIBRARY="$PU_SYSLIB" \
 grep -q 'mode: per-account' "$TMP/forced.out" \
     && ok "--per-user forces per-account mode" \
     || bad "--per-user did not take effect"
+
+# --ask-mode: picking "This account only" on a Mac already patched system-wide
+# must hit the guard after the prompt. The first guard runs with the default,
+# which is system-wide on this one-account fake Mac, so only the second guard
+# can stop it.
+if command -v python3 >/dev/null 2>&1; then
+    out=$(python3 tests/ask_mode.py --patched "$PWD" "Choose 1-2=2" 2>&1)
+    rc=$?
+    if [[ "$rc" -eq 1 ]] && grep -q 'Choose 1-2' <<<"$out" \
+       && grep -q 'already patched system-wide' <<<"$out"; then
+        ok "--ask-mode: this-account choice hits the system-wide guard after the prompt"
+    else
+        bad "--ask-mode: this-account choice did not hit the guard (exit $rc)"
+    fi
+
+    # The one-liner flow: mode question, then the 1-6 scope question. Answering
+    # no at the warning stops before anything is installed or changed.
+    out=$(python3 tests/ask_mode.py "$PWD" "Choose 1-2=1" "Choose 1-6=3" \
+        "Type yes to continue=n" 2>&1)
+    rc=$?
+    if [[ "$rc" -eq 1 ]] && grep -q '2) This account only' <<<"$out" \
+       && grep -q 'What should MSTR disable?' <<<"$out" \
+       && grep -q '3) Screen Time only' <<<"$out" \
+       && grep -q 'Cancelled -- nothing was changed' <<<"$out"; then
+        ok "--ask-mode: system-wide, then scope 3, then no at the warning cancels"
+    else
+        bad "--ask-mode: system-wide / 1-6 flow failed (exit $rc)"
+    fi
+
+    # This-account mode reaches the 1-6 question too; option 6 opens the manual
+    # picker, and no at the warning cancels before any change.
+    out=$(python3 tests/ask_mode.py "$PWD" "Choose 1-2=2" "Choose 1-6=6" \
+        "Numbers [=1" "Type yes to continue=n" 2>&1)
+    rc=$?
+    if [[ "$rc" -eq 1 ]] && grep -q 'per-account mode' <<<"$out" \
+       && grep -q 'Manual -- choose what to switch off' <<<"$out" \
+       && grep -q '1 services selected' <<<"$out" \
+       && grep -q 'Cancelled -- nothing was changed' <<<"$out"; then
+        ok "--ask-mode: this-account, then manual scope 6, then no cancels"
+    else
+        bad "--ask-mode: this-account / manual 1-6 flow failed (exit $rc)"
+    fi
+else
+    skip "ask-mode pty tests (python3 missing)"
+fi
 
 # ---------------------------------------------------------------------------
 section "iPhone/iPad profile"
