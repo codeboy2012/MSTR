@@ -72,13 +72,21 @@ what to do:
 1. **System Settings → Privacy & Security → FileVault → Turn Off.**
    Authenticated Root cannot be disabled while FileVault is on.
 2. Shut down, hold the power button, choose **Options**. On Apple Silicon open
-   **Utilities → Startup Security Utility → Reduced Security** first. Then, in
-   Terminal: `csrutil disable` and `csrutil authenticated-root disable`.
+   **Utilities → Startup Security Utility → Reduced Security** first: Startup
+   Security Utility does not offer Permissive Security until SIP is turned off.
+   Then, in Terminal: `csrutil disable` and `csrutil authenticated-root disable`.
+   That downgrades the Mac to **Permissive Security**, which is what MSTR needs
+   on Apple Silicon: Full Security and Reduced Security keep SIP on.
 3. Reboot into macOS and run the installer again.
 
-`--check` reports whether these are still on, and refuses to pretend the patch
-can be applied while they are. Per-account mode needs only SIP off: it writes no
-System-volume files, so Authenticated Root and FileVault can stay as they are.
+On Apple Silicon the Mac is now in **Permissive Security**: Startup Security
+Utility shows that policy, and `system_profiler SPiBridgeDataType` prints
+`Secure Boot: Permissive Security`. That is expected while MSTR is installed.
+`--check` reports whether the protections are still on, and refuses to pretend
+the patch can be applied while they are. Per-account mode needs only SIP off: it
+writes no System-volume files, so Authenticated Root and FileVault can stay as
+they are. Turning SIP off still puts an Apple Silicon Mac in Permissive
+Security. The [FAQ](#faq) explains why SIP cannot stay on with either mode.
 
 ---
 
@@ -171,8 +179,10 @@ this Mac.
    reboot
    ```
 
-   On Apple Silicon, open **Utilities -> Startup Security Utility -> Reduced
-   Security** first (more under [Read this first](#read-this-first-two-security-switches)).
+   On Apple Silicon, first open **Utilities -> Startup Security Utility**, select
+   **Reduced Security** (Permissive Security is not offered until SIP is off),
+   then run the `csrutil` lines: they downgrade the Mac to **Permissive
+   Security**, which is what MSTR needs (more under [Read this first](#read-this-first-two-security-switches)).
    On an Intel Mac the data volume is `/Volumes/Macintosh HD - Data`; use that
    path in quotes in the `dscl` line (`ls /Volumes` shows the name). The `dscl`
    line sets a root password, which you need in step 3. On a new Mac FileVault
@@ -667,15 +677,21 @@ run would need a reboot.
 
 Re-enabling only takes effect on the next boot. To restore the security
 protections afterwards, in Recovery: `csrutil enable` and
-`csrutil authenticated-root enable`, then turn FileVault back on.
+`csrutil authenticated-root enable`. On Apple Silicon, then open **Utilities →
+Startup Security Utility** and set the policy back to **Full Security**:
+Permissive Security stays until you do. After the reboot, turn FileVault back
+on. Full Security needs Apple's signed System volume: if it is not offered, or
+the Mac will not start with it, install the latest macOS update (or reinstall
+macOS) to get a clean System volume back.
 
 ---
 
 ## Risks
 
-- **SIP and Authenticated Root are off while MSTR is installed.** That is what
-  lets this patch exist at all, and it also means other software could modify
-  the System volume. Turn them back on when you are done.
+- **SIP and Authenticated Root are off while MSTR is installed.** On Apple
+  Silicon that puts the Mac in **Permissive Security**. That is what lets this
+  patch exist at all, and it also means other software could modify the System
+  volume. Turn them back on when you are done.
 - **FileVault is off.** Read the trade-off before doing that on a laptop that
   leaves the house.
 - **Apple updates replace the System volume.** The daemon re-applies the patch
@@ -688,6 +704,50 @@ protections afterwards, in Recovery: `csrutil enable` and
 - **This is not an App Store app and is not notarised.** It is a shell script
   you can read, running as root, changing system files. Read it first.
 
+---
+
+## FAQ
+
+### Why does MSTR need SIP off?
+
+Because the only reliable way to switch Screen Time off is to stop its launchd
+jobs from starting, and macOS only allows that with SIP off.
+
+- **System-wide mode edits the sealed System volume.** It sets `Disabled=true`
+  in the Screen Time job files under `/System/Library/LaunchAgents` and
+  `/System/Library/LaunchDaemons`, then seals a new boot snapshot. Those files
+  sit on Apple's signed, read-only volume, and macOS lets root write there only
+  with SIP and Authenticated Root off.
+- **With SIP on, launchd drops per-user overrides.** Per-account mode uses
+  `launchctl disable` on your login session (`gui/<uid>`). With SIP on, launchd
+  throws those overrides away at every boot and logs `Ignoring enabled state
+  due to rootless restrictions`. On macOS 27 it ignores `launchctl disable` for
+  Screen Time's protected jobs at once. `launchctl bootout` fails with `150:
+  Operation not permitted while System Integrity Protection is engaged`, and
+  editing `disabled.<uid>.plist` by hand makes no difference.
+- **Killing the processes does not work.** On macOS 27 these jobs are protected:
+  `kill -9` gets `Operation not permitted`, even as root. If a kill does land,
+  launchd starts the job again within seconds: the Screen Time jobs are started
+  on demand through Mach services, so any app or part of macOS that asks for
+  one brings it back. Killing them in your login session also leaves the shared
+  system daemons that enforce limits (`com.apple.familycontrols` and
+  `com.apple.remotemanagementd`) running.
+
+A configuration profile cannot do it either: `allowEnablingRestrictions`, the
+Apple profile key that turns Screen Time off on a supervised iPhone and iPad,
+is not available on macOS.
+
+Sources: [Screentime-Remover](https://github.com/jasonzli-DEV/Screentime-Remover) ·
+[mac-os-debloat](https://github.com/OleksandrKrupko/mac-os-debloat) and its
+[issue #8](https://github.com/OleksandrKrupko/mac-os-debloat/issues/8) ·
+[Apple: Restrictions payload](https://developer.apple.com/documentation/devicemanagement/restrictions)
+
+### Does MSTR need an admin account?
+
+Yes. Turning SIP off in Recovery needs an admin account, and the installer
+writes to `/Library`. Per-account mode is the smallest change: SIP off only,
+with Authenticated Root, FileVault and a reboot not needed for the patch.
+
 ## Requirements
 
 - macOS 11 or later (15, 26 and 27 are the tested targets). See the
@@ -696,8 +756,9 @@ protections afterwards, in Recovery: `csrutil enable` and
 - Apple Silicon or Intel. The System volume is found from the booted snapshot,
   not from a fixed disk number, so a second macOS install or a bootable backup
   is never the one that gets sealed
-- SIP filesystem protections off. Authenticated Root and FileVault off only for
-  system-wide mode: per-account mode writes no System-volume files
+- SIP filesystem protections off (**Permissive Security** on Apple Silicon).
+  Authenticated Root and FileVault off only for system-wide mode: per-account
+  mode writes no System-volume files
 - No MDM enrolment, unless `--allow-managed` is given on purpose: a managed Mac
   is refused, because a school or employer owns that policy and can re-manage it
   remotely
