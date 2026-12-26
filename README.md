@@ -5,11 +5,21 @@ own** — the limits, the downtime, the app blocks, the parental controls and th
 reporting, not just the switches in System Settings.
 
 One command, one question, one reboot. Built for macOS 15 (Sequoia), 26 (Tahoe)
-and 27 (Golden Gate), Apple Silicon and Intel; tested on 26 (Intel) and by the
-original author on 27 (Apple Silicon). On a Mac with more than one account it
-switches Screen Time off only for the account that runs it, with no reboot. For
-an iPhone or iPad it writes the configuration profile that does the same there
-— see [iPhone and iPad](#iphone-and-ipad).
+and 27 (Golden Gate), Apple Silicon and Intel; tested on 26 (Intel) and, on
+macOS 27, only on an Apple Silicon M5 MacBook. On a Mac with more than one
+account it switches Screen Time off only for the account that runs it, with no
+reboot. For an iPhone or iPad it writes the configuration profile that does the
+same there — see [iPhone and iPad](#iphone-and-ipad).
+
+<a id="macos-27-notice"></a>
+
+> **Important notice for macOS 27 (Golden Gate).** MSTR has only been tested on
+> macOS 27 on an Apple Silicon M5 MacBook. Other Macs on macOS 27 — other Apple
+> Silicon models and all Intel Macs — are **not tested**. On those Macs, Screen
+> Time jobs may have different names or behaviour, so the patch may not apply
+> fully or at all. Check the output of `bash install.sh --check` and
+> `mstr status` after you install, and turn MSTR off with `uninstall.sh` if
+> anything looks wrong.
 
 > **Read this before you start.** MSTR needs two of macOS's security protections
 > switched off: System Integrity Protection and Authenticated Root. That is a
@@ -680,7 +690,9 @@ protections afterwards, in Recovery: `csrutil enable` and
 
 ## Requirements
 
-- macOS 11 or later (15, 26 and 27 are the tested targets)
+- macOS 11 or later (15, 26 and 27 are the tested targets). See the
+  [important notice for macOS 27](#macos-27-notice): on macOS 27, only an Apple
+  Silicon M5 MacBook has been tested
 - Apple Silicon or Intel. The System volume is found from the booted snapshot,
   not from a fixed disk number, so a second macOS install or a bootable backup
   is never the one that gets sealed
