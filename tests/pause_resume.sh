@@ -107,6 +107,9 @@ grep -qx -- '--enable --scope=all' "$MSTR_TEST_CALLS" \
 [[ -f "$RESUME_PLIST" ]] && ok "resume job written" || bad "no resume job at $RESUME_PLIST"
 if [[ -f "$RESUME_PLIST" ]]; then
     if plutil -lint "$RESUME_PLIST" >/dev/null 2>&1; then ok "resume job is a valid plist"; else bad "resume job is not a valid plist"; fi
+    [[ "$(/usr/libexec/PlistBuddy -c 'Print :AbandonProcessGroup' "$RESUME_PLIST" 2>/dev/null)" == true ]] \
+        && ok "resume job lets the rearm helper outlive it (AbandonProcessGroup)" \
+        || bad "resume job is missing AbandonProcessGroup=true"
     [[ "$(plist_arg 0)" == "/bin/bash" ]] && ok "resume job runs /bin/bash" || bad "resume job shell is '$(plist_arg 0)'"
     [[ "$(plist_arg 1)" == "$MSTR" ]] && ok "resume job points at the mstr that scheduled it" \
         || bad "resume job points at '$(plist_arg 1)', want $MSTR"
@@ -143,14 +146,43 @@ plist_args=()
 i=0
 while arg=$(plist_arg "$i") && [[ -n "$arg" ]]; do plist_args+=("$arg"); i=$((i + 1)); done
 if [[ ${#plist_args[@]} -ge 2 ]]; then
+    bootouts_before=$(grep -c '^bootout system/com.disable-screentime.resume$' "$MSTR_TEST_LAUNCHCTL" || true)
     out=$("${plist_args[@]}" 2>&1); rc=$?
     [[ "$rc" -eq 0 ]] && ok "executing the expiry job succeeds" || bad "expiry job exited $rc: $out"
     [[ ! -f "$PAUSE_FILE" ]] && ok "expiry clears the pause stamp" || bad "expiry left the pause stamp"
     [[ ! -f "$RESUME_PLIST" ]] && ok "expiry removes its own job" || bad "expiry left the resume job"
+    bootouts_after=$(grep -c '^bootout system/com.disable-screentime.resume$' "$MSTR_TEST_LAUNCHCTL" || true)
+    [[ "$bootouts_after" -eq "$bootouts_before" ]] \
+        && ok "expiry does not boot out its own job" || bad "expiry booted out its own job"
     grep -qx -- '--scope=all' "$MSTR_TEST_CALLS" \
         && ok "expiry re-applies the saved scope" || bad "expiry did not re-apply (calls: $(tr '\n' ';' < "$MSTR_TEST_CALLS"))"
 else
     bad "could not read ProgramArguments from the resume job"
+fi
+
+# ---------------------------------------------------------------------------
+section "pause: fired early by launchd"
+reset_state
+mstr pause 90s >/dev/null 2>&1
+bootouts_before=$(grep -c '^bootout system/com.disable-screentime.resume$' "$MSTR_TEST_LAUNCHCTL" || true)
+# The rearm helper waits one second before reloading the job. Stub sleep so it
+# runs at once; the wait loop below waits for the reload to land.
+printf '#!/bin/bash\nexit 0\n' > "$SB/sbin/sleep"
+chmod +x "$SB/sbin/sleep"
+out=$(XPC_SERVICE_NAME=com.disable-screentime.resume mstr resume --if-due 2>&1); rc=$?
+rm -f "$SB/sbin/sleep"
+[[ "$rc" -eq 0 ]] && ok "an early fire from the launchd job exits 0" || bad "early fire exited $rc: $out"
+[[ -f "$PAUSE_FILE" ]] && ok "an early fire keeps the pause stamp" || bad "early fire removed the pause stamp"
+tries=0
+while [[ "$(grep -c '^bootout system/com.disable-screentime.resume$' "$MSTR_TEST_LAUNCHCTL" || true)" -le "$bootouts_before" && "$tries" -lt 60 ]]; do
+    /bin/sleep 0.05
+    tries=$((tries + 1))
+done
+if [[ "$(grep -c '^bootout system/com.disable-screentime.resume$' "$MSTR_TEST_LAUNCHCTL" || true)" -gt "$bootouts_before" ]] \
+   && grep -q "^bootstrap system $RESUME_PLIST$" "$MSTR_TEST_LAUNCHCTL"; then
+    ok "the rearm helper reloads the expiry job"
+else
+    bad "early fire did not reload the expiry job through __rearm"
 fi
 
 # ---------------------------------------------------------------------------
@@ -232,16 +264,22 @@ MSTR_TEST_LAUNCHCTL_STATUS=1 mstr pause 2h >"$TMP/noboot.out" 2>&1; rc=$?
 
 # ---------------------------------------------------------------------------
 section "boot daemon respects a pause"
-if "$SH" lib/disable-screentime.sh --check --scope=all >/dev/null 2>&1; then
-    skip "boot daemon (running snapshot is already patched, nothing to pause)"
-else
-    reset_state
-    printf '%s\n' "$(( $(date +%s) + 600 ))" > "$PAUSE_FILE"
-    out=$(MSTR_PREFS="$SB/prefs" "$SH" lib/disable-screentime.sh --scope=all 2>&1); rc=$?
-    [[ "$rc" -eq 0 ]] && ok "the boot daemon exits cleanly while paused" || bad "daemon exited $rc: $out"
-    grep -q 'paused until' <<<"$out" && ok "the boot daemon says it is paused" \
-        || bad "daemon did not report the pause: $out"
-fi
+reset_state
+mkdir -p "$SB/syslib/LaunchAgents" "$SB/syslib/LaunchDaemons"
+cat > "$SB/syslib/LaunchAgents/com.apple.ScreenTimeAgent.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.apple.ScreenTimeAgent</string>
+  <key>Program</key><string>/System/Library/PrivateFrameworks/ScreenTimeCore.framework/Versions/A/ScreenTimeAgent</string>
+</dict></plist>
+PLIST
+printf '%s\n' "$(( $(date +%s) + 600 ))" > "$PAUSE_FILE"
+out=$(MSTR_PREFS="$SB/prefs" MSTR_SYSTEM_LIBRARY="$SB/syslib" \
+    "$SH" lib/disable-screentime.sh --scope=all 2>&1); rc=$?
+[[ "$rc" -eq 0 ]] && ok "the boot daemon exits cleanly while paused" || bad "daemon exited $rc: $out"
+grep -q 'paused until' <<<"$out" && ok "the boot daemon says it is paused" \
+    || bad "daemon did not report the pause: $out"
 
 # ---------------------------------------------------------------------------
 printf '\n%s passed, %s failed, %s skipped\n' "$pass" "$fail" "$skipped"

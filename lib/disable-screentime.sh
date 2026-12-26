@@ -126,7 +126,7 @@ for arg in "$@"; do
         --global) force_global=1 ;;
         --scope=*) scope=${arg#--scope=} ;;
         *)
-            say "error: unknown option '$arg' (use --check, --enable, --debug, --list, --status, --audit, --user=<uid>, --scope=...)" >&2
+            say "error: unknown option '$arg' (use --check, --enable, --debug, --list, --status, --restore-plan, --audit, --print-volume, --global, --user=<uid>, --scope=...)" >&2
             exit 1
             ;;
     esac
@@ -227,7 +227,7 @@ if [[ "$list" -eq 1 ]]; then
     [[ ${#PATCH_FILES[@]} -gt 0 ]] || no_patches
     for f in "${PATCH_FILES[@]}"; do
         load_patch "$f"
-        printf '%s\t%s\t%s\t%s\n' "$KIND" "$LABEL" "$(echo $SCOPES)" "$TITLE"
+        printf '%s\t%s\t%s\t%s\n' "$KIND" "$LABEL" "$SCOPES" "$TITLE"
     done
     exit 0
 fi
@@ -268,7 +268,7 @@ apfs_volumes() {   # path to `diskutil apfs list -plist` output
 # backup is listed first. If that cannot be established, stop: sealing another
 # install would change which macOS this Mac boots.
 resolve_system_volume() {
-    local dir list info cands boot parent n
+    local dir list info cands boot parent n cand
     dir=$(mktemp -d) || { say "error: mktemp failed" >&2; return 1; }
     list="$dir/apfs.plist"
     info="$dir/root.plist"
@@ -286,7 +286,7 @@ resolve_system_volume() {
     }')
     rm -rf "$dir"
     debug "booted root device: '${boot:-<unknown>}'"
-    debug "APFS System volumes: [$(echo $cands)]"
+    debug "APFS System volumes: [${cands//$'\n'/ }]"
     if [[ -z "$cands" ]]; then
         say "error: no APFS volume on this Mac has the System role" >&2
         return 1
@@ -304,7 +304,9 @@ resolve_system_volume() {
         printf '%s\n' "$cands"
     else
         say "error: this Mac boots from '${boot:-an unknown device}', which is not one of its System volumes:" >&2
-        printf '       %s\n' $cands >&2
+        while IFS= read -r cand; do
+            printf '       %s\n' "$cand" >&2
+        done <<<"$cands"
         say "       not guessing -- sealing the wrong one would change which macOS boots" >&2
         return 1
     fi
@@ -357,7 +359,7 @@ audit_unknown() {
         say "warning: unknown Screen Time job $label ($exe) is still running; update MSTR" >&2
     done < <(bash "${BASH_SOURCE[0]}" --audit 2>/dev/null || true)
 }
-if [[ "$user_mode" -eq 0 && "$enable" -eq 0 && "$check" -eq 0 ]]; then
+if [[ "$user_mode" -eq 0 && "$enable" -eq 0 && "$check" -eq 0 && "$status" -eq 0 && "$restore_plan" -eq 0 ]]; then
     audit_unknown
 fi
 
@@ -433,13 +435,16 @@ record_orig() {   # label value -- first write wins, never overwrites
 # MSTR has clearly run before (a saved scope or state), a job that is already
 # Disabled is assumed to be MSTR's own work, so uninstall can still turn it on.
 snapshot_orig() {
-    local job label value prior=0
-    [[ -e "$ORIG_FILE" ]] && return 0
+    local job label value prior=0 have
     [[ "$(id -u)" -eq 0 ]] || return 0
-    [[ -r "$SCOPE_FILE" || -r "$STATE_FILE" ]] && prior=1
-    : > "$ORIG_FILE" 2>/dev/null || return 0
+    [[ -e "$ORIG_FILE" || -r "$SCOPE_FILE" || -r "$STATE_FILE" ]] && prior=1
+    [[ -e "$ORIG_FILE" ]] || : > "$ORIG_FILE" 2>/dev/null || return 0
+    # Incremental: a label added by the catalogue after the first run (or a
+    # wider scope later) is recorded too, and an existing row is never changed.
+    have=" $(awk -F'\t' '{print $1}' "$ORIG_FILE" 2>/dev/null | tr '\n' ' ') "
     for job in $(jobs); do
         label=$(label_for_plist "$(basename "$job" .plist)")
+        case "$have" in *" $label "*) continue ;; esac
         value=$("$PB" -c "Print :Disabled" "$SYS_LIBRARY/$job.plist" 2>/dev/null || echo unset)
         case "$value" in true|false) ;; *) value="unset" ;; esac
         [[ "$value" == true && "$prior" -eq 1 ]] && value="unset"
@@ -449,7 +454,10 @@ snapshot_orig() {
     debug "recorded original state for $(wc -l < "$ORIG_FILE" | tr -d ' ') job(s) in $ORIG_FILE"
 }
 
-pause_until() { [[ -r "$PAUSE_FILE" ]] && tr -dc '0-9' < "$PAUSE_FILE" || true; }
+pause_until() {
+    [[ -r "$PAUSE_FILE" ]] || return 0
+    tr -dc '0-9' < "$PAUSE_FILE" || true
+}
 paused_now()  { local u; u=$(pause_until); [[ -n "$u" ]] && [[ "$(date +%s)" -lt "$u" ]]; }
 
 # pending=1 means a sealed snapshot is waiting for the next boot. Cleared only
@@ -499,10 +507,10 @@ jobs() {
 # The two can disagree -- macOS reseals on update and the booted snapshot can
 # lag the volume -- so the seal is always decided from the volume itself, never
 # only from what this session can see.
-jobs_needing() {   # root mode(enable|patch) jobs...
+jobs_needing() {   # root mode(enable|patch) jobs (newline-separated)
     local root="$1" mode="$2" job label file value
-    shift 2
-    for job in "$@"; do
+    while IFS= read -r job; do
+        [[ -n "$job" ]] || continue
         # root="" is this Mac's running tree, which MSTR_SYSTEM_LIBRARY can move
         # for tests; a mount root is a volume, whose path always starts at
         # /System/Library.
@@ -515,11 +523,11 @@ jobs_needing() {   # root mode(enable|patch) jobs...
         else
             [[ "$value" != true ]] && echo "$job"
         fi
-    done
+    done <<<"$3"
 }
 
 present=$(jobs)
-debug "jobs present [$scope]: [$(echo $present)]"
+debug "jobs present [$scope]: [${present//$'\n'/ }]"
 if [[ -z "$present" ]]; then
     say "error: no jobs found for scope '$scope' in $SYS_LIBRARY" >&2
     exit 1
@@ -575,6 +583,14 @@ fi
 
 # Per-account mode: launchd overrides in gui/<uid>. Nothing on the System volume
 # is touched, so there is no snapshot and no reboot. The shared daemons stay on.
+# With SIP on, launchd drops those overrides at every boot, so a change here
+# would look done now and be gone after a restart: refuse to make it.
+sip_off_for_launchd() {
+    local s
+    s=$(csrutil status 2>/dev/null || true)
+    grep -qi 'status:[[:space:]]*disabled' <<<"$s" \
+        || grep -qi 'Filesystem Protections:[[:space:]]*disabled' <<<"$s"
+}
 if [[ "$user_mode" -eq 1 ]]; then
     user_labels=$(user_agents)
     if [[ -z "$user_labels" ]]; then
@@ -582,6 +598,12 @@ if [[ "$user_mode" -eq 1 ]]; then
         exit 1
     fi
     user_count=$(printf '%s\n' "$user_labels" | grep -c .)
+    # Applying needs SIP off; --enable (uninstall) must still work with SIP on.
+    if [[ "$check" -eq 0 && "$enable" -eq 0 && "$(id -u)" -eq 0 ]] && ! sip_off_for_launchd; then
+        say "error: SIP is on; launchd keeps per-account overrides only with SIP off" >&2
+        say "       turn SIP off in Recovery (csrutil disable), then run again" >&2
+        exit 1
+    fi
     if [[ "$check" -eq 1 ]]; then
         # --enable --check asks "is there still something to re-enable?", the
         # same question the uninstaller asks of the global mode.
@@ -638,8 +660,8 @@ fi
 
 mode="patch"
 [[ "$enable" -eq 1 ]] && mode="enable"
-todo=$(jobs_needing "" "$mode" $present)
-debug "needs attention in the running snapshot: [$(echo $todo)]"
+todo=$(jobs_needing "" "$mode" "$present")
+debug "needs attention in the running snapshot: [${todo//$'\n'/ }]"
 
 if [[ "$check" -eq 1 ]]; then
     [[ -z "$todo" ]] && exit 0
@@ -697,8 +719,8 @@ fi
 debug "mounted: $(mount | awk -v m="$MNT" '$0 ~ m {print; exit}')"
 
 # What the new snapshot must contain, read from the volume about to be sealed.
-todo=$(jobs_needing "$MNT" "$mode" $present)
-debug "needs attention on $SYSTEM_DEV: [$(echo $todo)]"
+todo=$(jobs_needing "$MNT" "$mode" "$present")
+debug "needs attention on $SYSTEM_DEV: [${todo//$'\n'/ }]"
 if [[ -z "$todo" ]]; then
     if [[ -z "$live_todo" ]]; then
         write_state 0
@@ -732,7 +754,7 @@ for job in $todo; do
         fi
         debug "$job: Disabled key removed"
     else
-        record_orig "$(basename "$job" .plist)" "$("$PB" -c "Print :Disabled" "$target" 2>/dev/null || echo unset)"
+        record_orig "$(label_for_plist "$(basename "$job" .plist)")" "$("$PB" -c "Print :Disabled" "$target" 2>/dev/null || echo unset)"
         debug "$job: writing Disabled=true -> $target"
         if ! { "$PB" -c "Add :Disabled bool true" "$target" 2>/dev/null \
                || "$PB" -c "Set :Disabled true" "$target"; }; then
@@ -754,11 +776,9 @@ sync
 # Seal a new snapshot and set it as the boot snapshot. --mount is the form that
 # works on both Intel and Apple Silicon (--folder is external-disk-only on Apple
 # Silicon, so it is never used). --bootefi is harmless where it does not apply,
-# but older Apple Silicon builds reject it, so retry with --setBoot.
-# --mount is the form that works on both Intel and Apple Silicon. --bootefi is
-# harmless where it does not apply but older Apple Silicon builds reject it,
-# --setBoot is the Intel spelling, and a plain --create-snapshot is the last
-# resort, so a macOS that changes either flag still gets its snapshot.
+# but older Apple Silicon builds reject it, so retry with --setBoot; a plain
+# --create-snapshot is the last resort, so a macOS that changes either flag still
+# gets its snapshot.
 snaps_before=$(diskutil apfs listSnapshots "$SYSTEM_DEV" 2>/dev/null | grep -c . || true)
 seal_snapshot() {
     debug "bless --mount $MNT --bootefi --create-snapshot"

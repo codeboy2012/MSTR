@@ -12,9 +12,13 @@
 #   sudo mstr pause 2h     re-enable everything now, re-apply automatically at
 #                          the expiry (30m, 2h, 1d, 90s)
 #   sudo mstr resume       end a pause early
-#   mstr ios               write the iPhone/iPad profile to ~/Desktop
+#   mstr ios               write the iPhone/iPad profile to ~/Desktop (it acts
+#                          only on a supervised iPhone or iPad)
 #   mstr status            one screen: mode, scope, patch state, audit result
 #   mstr --log             last lines of the boot daemon log and its state
+#
+# mstr changes this Mac only. Other Macs are not touched. An iPhone or iPad is
+# changed only if you install the profile mstr ios writes, on a supervised one.
 #
 # Exit codes: 0 = done, 1 = error (including "needs root").
 
@@ -79,6 +83,11 @@ mstr -- see and control what MSTR has switched off.
   mstr --log               boot daemon log and state
   mstr --list-jobs         every service, its scopes and what it is
   mstr --help              this text
+
+Notes:
+  mstr changes this Mac only. Other Macs are not touched.
+  An iPhone or iPad is changed only if you install the profile from mstr ios,
+  and only when the device is supervised. Cloud settings are never changed.
 EOF
 }
 
@@ -140,7 +149,7 @@ show_log() {
     if [[ "$(saved_mode)" == user ]]; then
         dim "per-account mode for uid $(saved_uid): no boot daemon, no MSTR log file"
         dim "the login agent logs to the unified log; read it with:"
-        dim "  log show --last 1h --predicate 'process == \"disable-screentime-login.sh\"'"
+        dim "  log show --last 1h --predicate 'eventMessage CONTAINS \"disable-screentime-login\"'"
     else
         state=$(launchctl print "system/$DAEMON_LABEL" 2>/dev/null \
             | awk -F' = ' '/last exit code/ { print "last exit " $2; exit }')
@@ -264,6 +273,9 @@ resume_plist() {   # end -- (re)load the one-shot job that runs `resume --if-due
 <dict>
     <key>Label</key>
     <string>$RESUME_LABEL</string>
+    <!-- let the detached __rearm helper outlive this job when it fires early -->
+    <key>AbandonProcessGroup</key>
+    <true/>
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
@@ -346,14 +358,29 @@ do_resume() {
     [[ "${1:-}" == "--if-due" ]] && if_due=1
     end=$(tr -dc '0-9' < "$PAUSE_FILE" 2>/dev/null || true)
     now=$(date +%s)
-    if [[ -n "$end" && "$now" -lt "$end" && "$if_due" -eq 1 ]]; then
-        # Fired earlier than the expiry (a clock change, or launchd running the
-        # job early): keep the pause and aim the job again rather than losing it.
-        resume_plist "$end" >/dev/null 2>&1 || true
-        exit 0
+    if [[ "$if_due" -eq 1 ]]; then
+        if [[ -n "$end" && "$now" -lt "$end" ]]; then
+            # Fired earlier than the expiry (a clock change, or launchd running
+            # the job early): keep the pause and aim the job again. Under
+            # launchd, reloading from here would bootout this very process, so
+            # a detached helper does it after this job has exited.
+            if [[ "${XPC_SERVICE_NAME:-}" == "$RESUME_LABEL" ]]; then
+                ( sleep 1; MSTR_REARM_END="$end" /bin/bash "$SELF" __rearm ) >/dev/null 2>&1 &
+            else
+                resume_plist "$end" >/dev/null 2>&1 || true
+            fi
+            exit 0
+        fi
+        # Running from the expiry job itself: a bootout here would unload the
+        # job (and kill this process) before the patch is re-applied. The plist
+        # is removed, so launchd drops it at the next boot; if the job fires
+        # again first, there is no pause stamp and it stops right here.
+        rm -f "$RESUME_PLIST" "$PAUSE_FILE"
+        [[ -n "$end" ]] || exit 0
+    else
+        launchctl bootout "system/$RESUME_LABEL" >/dev/null 2>&1 || true
+        rm -f "$RESUME_PLIST" "$PAUSE_FILE"
     fi
-    launchctl bootout "system/$RESUME_LABEL" >/dev/null 2>&1 || true
-    rm -f "$RESUME_PLIST" "$PAUSE_FILE"
     scope=$(saved_scope)
     green "Resuming -- applying [$scope]"
     uarg=$(user_arg)
@@ -396,6 +423,12 @@ case "${1:-}" in
     resume)
         shift
         do_resume "$@"
+        ;;
+    __rearm)
+        need_root resume
+        if [[ -n "${MSTR_REARM_END:-}" ]]; then
+            resume_plist "$MSTR_REARM_END" >/dev/null 2>&1 || true
+        fi
         ;;
     *)
         exec bash "$TUI" "$@"

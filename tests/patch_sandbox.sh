@@ -3,7 +3,7 @@
 # patch_sandbox.sh -- run lib/disable-screentime.sh against a simulated Mac.
 #
 # Nothing here touches this Mac's System volume, launchd or real preferences:
-# diskutil, mount, bless and id are PATH stubs, the "Mac" is a temporary tree of
+# diskutil, mount, bless, id, csrutil and launchctl are PATH stubs, the "Mac" is a temporary tree of
 # launchd plists, and the APFS layout is a fixture. That is how the cases a
 # single machine cannot show -- a second macOS install, a bootable backup, an
 # Apple Silicon bless that rejects --bootefi -- get exercised here.
@@ -125,6 +125,15 @@ STUB
 cat > "$TMP/bin/id" <<'STUB'
 #!/bin/bash
 if [[ "${1:-}" == "-u" ]]; then echo 0; else /usr/bin/id "$@"; fi
+STUB
+
+cat > "$TMP/bin/csrutil" <<'STUB'
+#!/bin/bash
+if [[ "${MSTR_TEST_SIP:-off}" == on ]]; then
+    echo "System Integrity Protection status: enabled."
+else
+    echo "System Integrity Protection status: disabled."
+fi
 STUB
 
 cat > "$TMP/bin/bless" <<'STUB'
@@ -292,6 +301,12 @@ grep -q -- '--bootefi' "$TMP/bless-one.log" \
 grep -q '^pending=1' "$TMP/prefs-one/com.disable-screentime.state" \
     && ok "the seal is recorded as a pending reboot" \
     || bad "pending=1 was not written"
+awk -F'\t' '$1 == "com.apple.dmd" { f = 1 } END { exit !f }' "$TMP/prefs-one/com.disable-screentime.orig" \
+    && ok "the original state records com.apple.dmd by its label" \
+    || bad "com.apple.dmd is missing from the recorded original state"
+awk -F'\t' '$1 == "com.apple.dmd.agent" { f = 1 } END { exit !f }' "$TMP/prefs-one/com.disable-screentime.orig" \
+    && bad "the original state used the plist file name com.apple.dmd.agent" \
+    || ok "the original state does not use the plist file name"
 
 # A reboot: the running snapshot becomes the patched volume.
 rm -rf "$TMP/one"
@@ -361,6 +376,16 @@ out=$(MSTR_TEST_BLESS_FAIL=all run_patch fb3 "$TMP/apfs-one.plist" --scope=all 2
 # ---------------------------------------------------------------------------
 printf '\nper-account mode\n'
 # ---------------------------------------------------------------------------
+# With SIP on, launchd would drop the overrides at the next boot: refuse.
+new_device umsip
+out=$(MSTR_TEST_SIP=on run_patch umsip "$TMP/apfs-one.plist" --user=501 --scope=screentime 2>&1); rc=$?
+[[ "$rc" -eq 1 ]] && grep -q 'SIP is on' <<<"$out" \
+    && ok "per-account apply refuses while SIP is on" \
+    || bad "per-account apply with SIP on exited $rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
+[[ -z "$(ls "$TMP/launch-umsip" 2>/dev/null)" ]] \
+    && ok "the refused per-account apply writes no overrides" \
+    || bad "the refused per-account apply wrote overrides"
+
 new_device um
 out=$(run_patch um "$TMP/apfs-one.plist" --user=501 --scope=screentime 2>&1); rc=$?
 # screentime is 5 session services + 1 shared daemon: only the five are per-account.
@@ -379,6 +404,8 @@ out=$(run_patch um "$TMP/apfs-one.plist" --user=501 --scope=screentime 2>&1); rc
 
 chk=$(run_patch um "$TMP/apfs-one.plist" --user=501 --scope=screentime --check >/dev/null 2>&1; echo $?)
 [[ "$chk" -eq 0 ]] && ok "--check accepts the per-account state" || bad "--check exited $chk for per-account mode"
+chk=$(MSTR_TEST_SIP=on run_patch um "$TMP/apfs-one.plist" --user=501 --scope=screentime --check >/dev/null 2>&1; echo $?)
+[[ "$chk" -eq 0 ]] && ok "per-account --check still reads state with SIP on" || bad "--check with SIP on exited $chk for per-account mode"
 chk=$(run_patch um "$TMP/apfs-one.plist" --user=501 --scope=all --check >/dev/null 2>&1; echo $?)
 [[ "$chk" -eq 1 ]] && ok "--check still reports the rest of a wider scope" || bad "wider scope check exited $chk"
 
@@ -400,6 +427,14 @@ out=$(run_patch um "$TMP/apfs-one.plist" --user=501 --scope=screentime --enable 
     && ok "re-enable flipped every override" || bad "not every override was re-enabled"
 chk=$(run_patch um "$TMP/apfs-one.plist" --user=501 --scope=screentime --enable --check >/dev/null 2>&1; echo $?)
 [[ "$chk" -eq 0 ]] && ok "--enable --check says nothing is left to enable" || bad "--enable --check exited $chk"
+
+# Restoring the overrides works with SIP on: uninstall must not need SIP off.
+new_device umsip2
+run_patch umsip2 "$TMP/apfs-one.plist" --user=501 --scope=screentime >/dev/null 2>&1
+out=$(MSTR_TEST_SIP=on run_patch umsip2 "$TMP/apfs-one.plist" --user=501 --scope=screentime --enable 2>&1); rc=$?
+[[ "$rc" -eq 0 ]] && grep -q 're-enabled 5 per-session service(s)' <<<"$out" \
+    && ok "per-account --enable works while SIP is on" \
+    || bad "per-account --enable with SIP on exited $rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
 
 # ---------------------------------------------------------------------------
 printf '\nrenamed jobs\n'

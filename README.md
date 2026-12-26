@@ -5,26 +5,44 @@ own** — the limits, the downtime, the app blocks, the parental controls and th
 reporting, not just the switches in System Settings.
 
 One command, one question, one reboot. Built for macOS 15 (Sequoia), 26 (Tahoe)
-and 27 (Golden Gate), Apple Silicon and Intel; tested on 26 (Intel) and, on
-macOS 27, only on an Apple Silicon M5 MacBook. On a Mac with more than one
-account it switches Screen Time off only for the account that runs it, with no
-reboot. For an iPhone or iPad it writes the configuration profile that does the
-same there — see [iPhone and iPad](#iphone-and-ipad).
+and 27 (Golden Gate). macOS 27 runs on Apple Silicon only; macOS 26 was the last
+release for Intel Macs. Tested on macOS 26 (Intel) and on macOS 27 (Apple
+Silicon M5). On a Mac with more than one account it switches Screen Time off
+only for the account that runs it, with no reboot. MSTR changes this Mac only:
+other devices and iCloud stay as they are. For an iPhone or iPad it writes the
+profile that switches Screen Time off there — on a **supervised** device only;
+see [iPhone and iPad](#iphone-and-ipad).
 
 <a id="macos-27-notice"></a>
 
 > **Important notice for macOS 27 (Golden Gate).** MSTR has only been tested on
-> macOS 27 on an Apple Silicon M5 MacBook. Other Macs on macOS 27 — other Apple
-> Silicon models and all Intel Macs — are **not tested**. On those Macs, Screen
-> Time jobs may have different names or behaviour, so the patch may not apply
-> fully or at all. Check the output of `bash install.sh --check` and
-> `mstr status` after you install, and turn MSTR off with `uninstall.sh` if
-> anything looks wrong.
+> macOS 27 on an Apple Silicon M5 MacBook. Other Apple Silicon models on macOS
+> 27 are **not tested**. No Intel Mac runs macOS 27: macOS 26 was the last Intel
+> release. On an untested Mac, Screen Time jobs may have different names or
+> behaviour, so the patch may not apply fully or at all. Check the output of
+> `bash install.sh --check` and `mstr status` after you install, and turn MSTR
+> off with `uninstall.sh` if anything looks wrong.
 
 > **Read this before you start.** MSTR needs two of macOS's security protections
 > switched off: System Integrity Protection and Authenticated Root. That is a
 > real trade-off, not a formality — see [Risks](#risks). Use it on a Mac you own
 > and understand.
+
+## Supported Macs and macOS versions
+
+| macOS | Release | Macs | MSTR status |
+|---|---|---|---|
+| **27** | Golden Gate | Apple Silicon only (Intel Macs cannot run it) | Tested on an Apple Silicon M5 MacBook. Other Apple Silicon models are untested. |
+| **26** | Tahoe | Apple Silicon and Intel (the last Intel release) | Tested on an Intel Mac. |
+| **15** | Sequoia | Apple Silicon and Intel | Supported target; not tested for this release. |
+| **11–14** | Big Sur to Sonoma | Apple Silicon and Intel | The installer accepts them (same sealed-volume mechanism); not tested. |
+
+macOS 10.15 and older are **not** supported. The installer checks this and stops.
+
+**iPhone and iPad:** `mstr ios` writes a configuration profile for iOS 12 and
+later. Apple applies it only on a **supervised** iPhone or iPad (see [iPhone and
+iPad](#iphone-and-ipad)). Apple Watch, Apple TV and other devices are not
+supported by MSTR.
 
 ---
 
@@ -58,6 +76,16 @@ account. That is usually the clearest sign the patch worked.
 *Everything* and remove Family Controls and Screen Time from this Mac exactly
 like an adult account can. What no local patch can do is change what Apple
 decides **in the cloud** — see [Sign Out and the cloud](#sign-out-and-the-cloud).
+
+## What MSTR changes — and does not
+
+| Where | What MSTR does |
+|---|---|
+| **This Mac** | Switches off the chosen Screen Time services: for every account in system-wide mode, or for one account in per-account mode. |
+| **Other accounts on this Mac** | Untouched in per-account mode. System-wide mode affects every account. |
+| **A supervised iPhone or iPad** | `mstr ios` writes a profile. When you install it on that device, Screen Time is off there too. On an unsupervised device the profile is installed but has no effect. |
+| **Any other device** (another Mac, iPhone, iPad, Apple Watch) | Untouched. MSTR changes no other device. |
+| **iCloud and Apple's servers** | Untouched. A family organizer can still change Screen Time for the Apple Account. MSTR only stops this Mac from enforcing it. |
 
 ---
 
@@ -124,7 +152,9 @@ The installer pulls the newest commit before doing anything, checks the
 prerequisites, asks what to switch off, shows one warning you must answer with
 `yes`, installs the patch script and the boot daemon (or, with several accounts, the
 per-account login agent), applies the patch and tells you whether a reboot is
-needed. It never reboots for you.
+needed. It never reboots your Mac on its own, with one exception: in Setup
+Assistant it reboots once to boot the sealed patch (see [A new
+Mac](#a-new-mac-patch-it-before-you-sign-in)).
 
 The choice is remembered in `/Library/Preferences/com.disable-screentime.scope`,
 and a boot daemon re-applies it after macOS updates (which ship a fresh,
@@ -390,7 +420,9 @@ the next boot, so a patch that has been applied but not booted is never reported
 as already working.
 
 A real session, recorded: [`docs/demo.cast`](docs/demo.cast) — play it with
-`asciinema play docs/demo.cast` (or `cat` it; it is JSON lines).
+`asciinema play docs/demo.cast` (or `cat` it; it is JSON lines). The recording
+was made before `com.apple.dmd` was added, so it shows 14 services; the
+generator, `mstr-tui.sh`, now lists all 15.
 
 ---
 
@@ -488,9 +520,10 @@ MSTR writes the profile only: it does not perform that restore, because it would
 need a device library (`libimobiledevice`'s `idevicebackup2`) that a stock Mac
 does not have, and a home-made backup can leave a phone on the "partially set
 up" screen. So the order is: **Enable Supervision and Skip Setup** in
-Cowabunga Lite, let it restore and reboot, then install this profile. No
-profile switches Screen Time off on an unsupervised device; there the Screen
-Time passcode, set on the device itself, is the only lock.
+Cowabunga Lite, let it restore and reboot, then install this profile. On an
+unsupervised device no profile switches Screen Time off: only supervision does.
+A Screen Time passcode set on the device locks the Screen Time settings; it
+does not block Screen Time.
 
 Install it by AirDropping the file to the device (unlocked), then **Settings →
 General → VPN & Device Management → MSTR — Screen Time off → Install**. One
@@ -562,17 +595,6 @@ running, which also means enforcement that goes through them may survive.
 another real account in per-account mode (`dscl . -list /Users UniqueID` prints
 the uid). Moving between the two needs `uninstall.sh` first, because the sealed
 patch affects every account until it is undone.
-
----
-
-## Undo restores what was there, not just "on"
-
-Before the first patch, MSTR records each job's `Disabled` value in
-`/Library/Preferences/com.disable-screentime.orig`. Uninstall then restores
-*that*: a job MSTR disabled goes back to unset (or `false`), and a job that was
-already disabled for some other reason stays disabled instead of being turned on
-by surprise. `bash lib/disable-screentime.sh --restore-plan` prints the plan
-("keep" or "enable" per job) without touching anything.
 
 ---
 
@@ -675,6 +697,13 @@ already disabled before MSTR, so it stays that way) or `re-enable` (MSTR disable
 it, so it comes back), then the files a real run would remove, and whether that
 run would need a reboot.
 
+Undo restores what was there, not just "on": before the first patch MSTR records
+each job's `Disabled` value in `/Library/Preferences/com.disable-screentime.orig`.
+A job MSTR disabled goes back to unset (or `false`); a job that was already
+disabled for some other reason stays disabled instead of being turned on by
+surprise. `bash lib/disable-screentime.sh --restore-plan` prints the plan
+without touching anything.
+
 Re-enabling only takes effect on the next boot. To restore the security
 protections afterwards, in Recovery: `csrutil enable` and
 `csrutil authenticated-root enable`. On Apple Silicon, then open **Utilities →
@@ -750,12 +779,14 @@ with Authenticated Root, FileVault and a reboot not needed for the patch.
 
 ## Requirements
 
-- macOS 11 or later (15, 26 and 27 are the tested targets). See the
-  [important notice for macOS 27](#macos-27-notice): on macOS 27, only an Apple
-  Silicon M5 MacBook has been tested
-- Apple Silicon or Intel. The System volume is found from the booted snapshot,
-  not from a fixed disk number, so a second macOS install or a bootable backup
-  is never the one that gets sealed
+- macOS 11 or later (main targets: 15, 26 and 27). Tested on macOS 26 (Intel)
+  and macOS 27 (Apple Silicon M5). See [Supported Macs and macOS
+  versions](#supported-macs-and-macos-versions) and the [important notice for
+  macOS 27](#macos-27-notice)
+- Apple Silicon or Intel on macOS 11 to 26; Apple Silicon only on macOS 27. The
+  System volume is found from the booted snapshot, not from a fixed disk number,
+  so a second macOS install or a bootable backup is never the one that gets
+  sealed
 - SIP filesystem protections off (**Permissive Security** on Apple Silicon).
   Authenticated Root and FileVault off only for system-wide mode: per-account
   mode writes no System-volume files
@@ -786,6 +817,8 @@ tests/ask_mode.py              pty driver for install.sh --ask-mode
 tests/i_flow.py                pty driver for the one-line installer i
 tests/shellcheck.sh            ShellCheck, skipped when not installed
 .github/workflows/tests.yml    CI: bash -n, ShellCheck and tests/run.sh on macOS
+docs/tui.svg                   picture of the terminal app shown in this README
+docs/demo.cast                 asciinema recording of a real session (14 services; before com.apple.dmd)
 CHANGELOG.md                   what changed in each release, with tags
 ```
 

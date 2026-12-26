@@ -2,10 +2,11 @@
 #
 # MSTR uninstaller -- the installer in reverse.
 #
-#     sudo bash uninstall.sh [--scope=all|screentime|family|signout|everything|custom] [--no-pull] [--dry-run]
+#     sudo bash uninstall.sh [--scope=all|screentime|family|signout|everything|custom]
+#                            [--no-pull] [--dry-run] [--help]
 #
-# Asks what to bring back (Screen Time + Family Controls, Family Controls only,
-# or Screen Time only), re-enables those jobs on the sealed System volume by
+# Asks what to bring back (the same six choices as the installer), re-enables
+# those jobs on the sealed System volume by
 # deleting the `Disabled` key the installer added, reseals the boot snapshot and
 # then removes the daemon and the installed files. Everything is one run.
 #
@@ -58,6 +59,19 @@ green() { printf '\033[32m%s\033[0m\n' "$1"; }
 blue()  { printf '\033[34m%s\033[0m\n' "$1"; }
 dim()   { printf '\033[2m%s\033[0m\n' "$1"; }
 
+usage() {
+    cat <<'EOF'
+usage: sudo bash uninstall.sh [options]
+
+  --scope=SCOPE   all, screentime, family, signout, everything, custom
+  --dry-run       print the restore plan and files, change nothing; no root
+  --no-pull       skip the self-update check
+  -h, --help      show this help, then exit
+
+Without --scope, asks what to bring back (6 = the saved manual selection).
+EOF
+}
+
 # ---------------------------------------------------------------------------
 # 0. Options
 # ---------------------------------------------------------------------------
@@ -66,12 +80,13 @@ pull=1
 dry=0
 for arg in "$@"; do
     case "$arg" in
+        -h|--help) usage; exit 0 ;;
         --scope=*) scope=${arg#--scope=} ;;
         --no-pull) pull=0 ;;
         --dry-run) dry=1 ;;
         *)
             red "Unknown option: $arg"
-            echo "usage: sudo bash $0 [--scope=all|screentime|family|signout|everything|custom] [--no-pull] [--dry-run]"
+            usage >&2
             exit 1
             ;;
     esac
@@ -173,8 +188,7 @@ COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 
 # Best effort only -- a failure here never stops an uninstall.
 # ---------------------------------------------------------------------------
 pull_once() {
-    ( export GIT_TERMINAL_PROMPT=0
-      git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" pull --ff-only --quiet </dev/null )
+    GIT_TERMINAL_PROMPT=0 git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" pull --ff-only --quiet </dev/null
 }
 
 if [[ "$pull" -eq 1 && "$dry" -eq 0 && -d "$SRC_DIR/.git" ]]; then
@@ -186,9 +200,8 @@ if [[ "$pull" -eq 1 && "$dry" -eq 0 && -d "$SRC_DIR/.git" ]]; then
         pulled=1
     elif [[ "$owner" != "root" ]] && command -v sudo >/dev/null 2>&1; then
         # root cannot read the user's login keychain; the clone's owner can.
-        if ( export GIT_TERMINAL_PROMPT=0
-             sudo -n -u "$owner" -H git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" \
-                 pull --ff-only --quiet </dev/null ) >/dev/null 2>&1; then
+        if GIT_TERMINAL_PROMPT=0 sudo -n -u "$owner" -H git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" \
+             pull --ff-only --quiet </dev/null >/dev/null 2>&1; then
             pulled=1
         fi
     fi
@@ -240,9 +253,10 @@ fi
 # ---------------------------------------------------------------------------
 if [[ "$dry" -eq 1 ]]; then
     blue "==> Dry run -- nothing will be changed"
-    plan_flag=""
-    [[ "$mode" == user ]] && plan_flag="--user=$target_uid"
-    if ! plan=$(bash "$PATCH_SRC" $plan_flag --restore-plan --scope="$scope"); then
+    plan_args=()
+    if [[ "$mode" == user ]]; then plan_args+=("--user=$target_uid"); fi
+    plan_args+=(--restore-plan --scope="$scope")
+    if ! plan=$(bash "$PATCH_SRC" "${plan_args[@]}"); then
         red "  [fail] could not read the restore plan from $PATCH_SRC"
         exit 1
     fi
@@ -368,10 +382,17 @@ echo
 dim "Still disabled after that? Run this again with a wider scope, e.g."
 dim "  sudo bash $0 --scope=all"
 echo
-dim "To restore your security posture, in Recovery:"
-dim "  csrutil enable"
-dim "  csrutil authenticated-root enable"
-dim "and turn FileVault back on afterwards."
+if [[ "$mode" == user ]]; then
+    dim "To restore your security posture: in Recovery run csrutil enable, then on"
+    dim "Apple Silicon open Startup Security Utility and set Full Security back on"
+    dim "(FileVault was not changed by per-account mode)."
+else
+    dim "To restore your security posture, in Recovery:"
+    dim "  csrutil enable"
+    dim "  csrutil authenticated-root enable"
+    dim "then on Apple Silicon open Startup Security Utility and set Full Security"
+    dim "back on, and turn FileVault back on afterwards."
+fi
 echo
 dim "A profile MSTR wrote for an iPhone or iPad is untouched by this: remove it"
 dim "on the device (Settings > General > VPN & Device Management)."

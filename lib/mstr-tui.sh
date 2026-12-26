@@ -8,10 +8,12 @@
 # selection (as root, through install.sh's normal warning and patch path) or, as
 # a normal user, prints the one command that would.
 #
-# Usage: bash mstr-tui.sh [--scope=all|screentime|family|signout|everything|custom] [--out=FILE]
+# Usage: bash mstr-tui.sh [--scope=all|screentime|family|signout|everything|custom]
+#                            [--out=FILE] [--user=<uid>]
 #   --scope  the plan to start from. Default: whatever this Mac has saved.
 #   --out    where to write the chosen labels (one per line) when Enter is pressed
 #            as root. install.sh passes a temp file and carries on with it.
+#   --user   show that account's per-account state instead of the saved mode.
 #
 # Keys: up/down or k/j move, space toggles, / filters, a all, n none, enter
 # apply, q quit. The header says "reboot pending" when a sealed snapshot is
@@ -24,16 +26,33 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB="$HERE/disable-screentime.sh"
 PREFS="${MSTR_PREFS:-/Library/Preferences}"
 
+usage() {
+    cat <<'EOF'
+usage: mstr-tui.sh [--scope=all|screentime|family|signout|everything|custom] [--out=FILE] [--user=<uid>]
+
+  --scope  the plan to start from (default: the saved choice)
+  --out    write the chosen labels here when Enter is pressed as root
+  --user   show that account's per-account state
+  --help   this text
+
+Keys: up/down or k/j move, space toggles, / filters, a all, n none, enter
+apply (as root with --out), q quits. Exit: 0 = selection written, 3 = command
+printed, 1 = quit.
+EOF
+}
+
 scope=""
 out=""
 user=""
 for arg in "$@"; do
     case "$arg" in
+        -h|--help) usage; exit 0 ;;
         --scope=*) scope=${arg#--scope=} ;;
         --out=*)   out=${arg#--out=} ;;
         --user=*)  user=${arg#--user=} ;;
         *)
             echo "mstr-tui: unknown option '$arg'" >&2
+            usage >&2
             exit 1
             ;;
     esac
@@ -54,18 +73,18 @@ if [[ -z "$user" && -r "$PREFS/com.disable-screentime.mode" ]] \
    && [[ -r "$PREFS/com.disable-screentime.uid" ]]; then
     user=$(tr -dc '0-9' < "$PREFS/com.disable-screentime.uid" 2>/dev/null || true)
 fi
-lib_user=""
-[[ -n "$user" ]] && lib_user="--user=$user"
-
 # One row per patch file, with this Mac's state, all from the patch script.
 KIND=(); LABEL=(); TITLE=(); BUNDLE=(); EXEC=(); SCOPES=(); SIMPLE=(); DETAIL=()
 PRESENT=(); DISABLED=(); INPLAN=(); SEL=()
+lib_args=(--status)
+if [[ -n "$scope" ]]; then lib_args+=("--scope=$scope"); fi
+if [[ -n "$user" ]]; then lib_args+=("--user=$user"); fi
 while IFS=$'\t' read -r k l t b e s sp dt p d i; do
     [[ -n "${l:-}" ]] || continue
     KIND+=("$k"); LABEL+=("$l"); TITLE+=("$t"); BUNDLE+=("$b"); EXEC+=("$e")
     SCOPES+=("$s"); SIMPLE+=("$sp"); DETAIL+=("$dt")
     PRESENT+=("$p"); DISABLED+=("$d"); INPLAN+=("$i"); SEL+=("$i")
-done < <(bash "$LIB" --status ${scope:+--scope="$scope"} $lib_user 2>/dev/null)
+done < <(bash "$LIB" "${lib_args[@]}" 2>/dev/null)
 
 N=${#LABEL[@]}
 if [[ "$N" -eq 0 ]]; then
@@ -163,7 +182,7 @@ count_sel() {
 }
 
 draw() {
-    local h w rows i idx title label state pad plan_n on_n v dashes
+    local h w rows i idx title label state pad plan_n on_n v dashes hint
     h=${LINES:-$(tput lines 2>/dev/null || echo 24)}
     w=${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}
     (( w < 62 )) && w=62
@@ -236,10 +255,13 @@ draw() {
     printf '\n\033[2m%s\033[0m\n' "$dashes"
     if [[ -n "$msg" ]]; then
         printf '\033[33m %s\033[0m\n' "$msg"
-    elif [[ "$(id -u)" -eq 0 ]]; then
-        printf '\033[2m ↑/↓ move  space toggle  / filter  a all  n none  enter apply  q quit\033[0m\n'
     else
-        printf '\033[2m ↑/↓ move  space toggle  / filter  a all  n none  enter show command  q quit\033[0m\n'
+        if [[ "$(id -u)" -eq 0 && -n "$out" ]]; then hint="enter apply"; else hint="enter show command"; fi
+        if (( w < 72 )); then
+            printf '\033[2m ↑/↓ move  space toggle  / filter  %s  q quit\033[0m\n' "$hint"
+        else
+            printf '\033[2m ↑/↓ move  space toggle  / filter  a all  n none  %s  q quit\033[0m\n' "$hint"
+        fi
     fi
     msg=""
 }

@@ -4,6 +4,62 @@ Tags match `install.sh --version` (installer version and commit). `install.sh --
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible.
 
+## Unreleased
+
+### Added
+
+- `--help` on `install.sh`, `uninstall.sh`, `lib/mstr-tui.sh` and
+  `lib/mstr-ios.sh`; an unknown option now prints the full usage.
+- `--check` exits `2` when FileVault is on (system-wide mode), and `--check
+  --allow-managed` reports the managed Mac as allowed instead of blocked.
+- `--global` together with `--user=<uid>` is rejected (exit `2`), in either
+  order.
+- README tables "Supported Macs and macOS versions" and "What MSTR changes —
+  and does not". They state the macOS 27 Apple Silicon limit, and what happens
+  on other accounts, on a supervised iPhone or iPad, on other devices and in
+  iCloud.
+- `tests/run.sh` checks for SIP-on and FileVault-on `--check`, `--allow-managed`,
+  `--global` + `--user`, `--ios --out` with spaces, `--help`, and the README and
+  `docs/tui.svg` facts.
+
+### Changed
+
+- Recovery steps now say Reduced Security is only the starting point on Apple
+  Silicon: `csrutil disable` then downgrades the Mac to Permissive Security,
+  which MSTR needs. The per-account refusal says the same.
+- Per-account mode refuses to apply while SIP is on, instead of writing launchd
+  overrides macOS drops at the next boot. `--enable` (uninstall) still works
+  with SIP on.
+- The original-state record (`com.disable-screentime.orig`) is written
+  incrementally: labels added by the catalogue later are recorded too, and
+  `record_orig` maps a plist file name to its label (so `com.apple.dmd.agent`
+  is recorded as `com.apple.dmd`).
+- `mstr resume --if-due` fired early by launchd keeps the pause and reloads its
+  job through a detached helper (`__rearm`, kept alive by
+  `AbandonProcessGroup`) instead of booting itself out. At the expiry it removes
+  its own plist without a `bootout`.
+- `i` reattaches to `/dev/tty` and falls back to `/dev/null` when none exists.
+- The installer's closing report says it changes this Mac only (iCloud and other
+  devices are untouched) and that the iPhone/iPad profile is for a supervised
+  device.
+- `patches/15-com.apple.dmd.patch` says "macOS 26 and later".
+- `i` is pinned to the v1.10.0 tarball and checks its SHA-256 (commit
+  `6b1772c`, after the v1.10.0 tag). The v1.10.0 entry below no longer claims
+  this.
+- `docs/tui.svg` shows all 15 services (adds `com.apple.dmd`) and has valid
+  width and height.
+- README: macOS 27 wording (Apple Silicon only; no Intel Mac runs it), merged
+  the duplicate Undo section, fixed the install reboot wording and the Screen
+  Time passcode wording, and listed the docs files in the layout.
+- `tests/run.sh` refuses to run as root, fails when a script in the syntax list
+  is missing, and counts skipped checks inside the sub-sandboxes.
+- `tests/pause_resume.sh` uses a fixture System library instead of this Mac's,
+  and checks the launchd early-fire rearm and the expiry `bootout` rule.
+- `tests/patch_sandbox.sh` stubs `csrutil`, checks the recorded label for
+  `com.apple.dmd`, and checks the per-account SIP-on refusal.
+- `tests/shellcheck.sh` also checks `lib/mstr-ios.sh` and
+  `lib/disable-screentime-login.sh`.
+
 ## v1.10.0 — 2026-12-22
 
 ### Added
@@ -28,10 +84,9 @@ known-good release stays reproducible.
 
 ### Changed
 
-- `i` downloads a fixed release tarball (v1.10.0), checks its SHA-256 before
-  running it, removes its temp dir on exit, keeps the output in
-  `/tmp/mstr-install.log`, and accepts a local tarball for downloads without
-  network (`bash i /path/to/v1.10.0.tar.gz`).
+- `i` downloads a release tarball, unpacks it to a temp dir, removes its temp
+  dir on exit, keeps the output in `/tmp/mstr-install.log`, and accepts a local
+  tarball for downloads without network (`bash i /path/to/v1.10.0.tar.gz`).
 
 ### Fixed
 

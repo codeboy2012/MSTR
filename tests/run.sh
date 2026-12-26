@@ -17,6 +17,13 @@ SH=/bin/bash
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
+# The suite drives the scripts as a normal account (shims supply root where
+# needed). Running it as root would hide permission bugs and touch real files.
+if [[ "$(id -u)" -eq 0 ]]; then
+    echo "tests/run.sh must not run as root (run it as a normal account)" >&2
+    exit 1
+fi
+
 pass=0
 fail=0
 skipped=0
@@ -30,7 +37,7 @@ printf 'MSTR tests -- /bin/bash %s\n' "$(/bin/bash -c 'echo $BASH_VERSION')"
 # ---------------------------------------------------------------------------
 section "syntax"
 for f in install.sh uninstall.sh i lib/*.sh bin/mstr tests/run.sh tests/pause_resume.sh tests/patch_sandbox.sh tests/setup.sh tests/shellcheck.sh; do
-    [[ -f "$f" ]] || continue
+    if [[ ! -f "$f" ]]; then bad "bash -n $f (file is missing)"; continue; fi
     if "$SH" -n "$f" 2>"$TMP/err"; then ok "bash -n $f"; else bad "bash -n $f: $(head -1 "$TMP/err")"; fi
 done
 for p in lib/*.plist; do
@@ -105,6 +112,18 @@ grep -q 'Unknown option' "$TMP/ask.out" && bad "--ask-mode was rejected" \
     || ok "--ask-mode is accepted"
 
 # ---------------------------------------------------------------------------
+section "help"
+bash install.sh --help >"$TMP/help-install.out" 2>&1
+[[ $? -eq 0 ]] && grep -q 'usage: sudo bash install.sh' "$TMP/help-install.out" \
+    && ok "install.sh --help exits 0 and prints usage" || bad "install.sh --help failed"
+bash uninstall.sh --help >"$TMP/help-uninstall.out" 2>&1
+[[ $? -eq 0 ]] && grep -q 'usage: sudo bash uninstall.sh' "$TMP/help-uninstall.out" \
+    && ok "uninstall.sh --help exits 0 and prints usage" || bad "uninstall.sh --help failed"
+bash install.sh --no-pull --bogus >"$TMP/help-bogus.out" 2>&1
+[[ $? -eq 1 ]] && grep -q 'usage: sudo bash install.sh' "$TMP/help-bogus.out" \
+    && ok "an unknown option prints the full usage" || bad "unknown option did not print usage"
+
+# ---------------------------------------------------------------------------
 section "uninstall --dry-run"
 mkdir -p "$TMP/prefs-un"
 printf 'com.apple.ScreenTimeAgent\ttrue\ncom.apple.ScreenTimeSettingsAgent\tunset\n' \
@@ -176,6 +195,77 @@ rc=$?
 [[ "$rc" -eq 2 ]] && ok "install --check flags an MDM-enrolled Mac (exit 2)" \
     || bad "managed Mac check exited $rc, want 2"
 grep -q 'MDM' "$TMP/mdm.out" && ok "managed Mac message is printed" || bad "managed Mac message missing"
+
+# Stubs for a Mac with SIP and Authenticated Root off and FileVault off.
+mkdir -p "$TMP/bin-sipoff"
+cat > "$TMP/bin-sipoff/csrutil" <<'STUB'
+#!/bin/bash
+case "$*" in
+    *authenticated-root*) echo "Authenticated Root status: disabled" ;;
+    *) echo "System Integrity Protection status: disabled." ;;
+esac
+STUB
+printf '#!/bin/bash\necho "FileVault is Off."\n' > "$TMP/bin-sipoff/fdesetup"
+printf '#!/bin/bash\necho "MDM enrollment: No"\n' > "$TMP/bin-sipoff/profiles"
+chmod +x "$TMP/bin-sipoff"/*
+mkdir -p "$TMP/prefs-mdm" "$TMP/syslib-empty/LaunchAgents" "$TMP/syslib-empty/LaunchDaemons"
+PATH="$TMP/bin-mdm:$TMP/bin-sipoff:$PATH" MSTR_PREFS="$TMP/prefs-mdm" \
+    MSTR_SYSTEM_LIBRARY="$TMP/syslib-empty" \
+    "$SH" install.sh --no-pull --check --scope=all --allow-managed --global >"$TMP/mdmallow.out" 2>&1
+rc=$?
+[[ "$rc" -eq 1 ]] && ok "--allow-managed lets --check pass the MDM gate (exit 1: can be applied)" \
+    || bad "--check --allow-managed exited $rc, want 1: $(tail -2 "$TMP/mdmallow.out" | tr '\n' ' ')"
+grep -q 'allowed because --allow-managed' "$TMP/mdmallow.out" \
+    && ok "--check says the managed Mac is allowed" || bad "--allow-managed notice missing"
+
+# ---------------------------------------------------------------------------
+section "SIP on and FileVault on"
+mkdir -p "$TMP/bin-sipon"
+cat > "$TMP/bin-sipon/csrutil" <<'STUB'
+#!/bin/bash
+case "$*" in
+    *authenticated-root*) echo "Authenticated Root status: disabled" ;;
+    *) echo "System Integrity Protection status: enabled." ;;
+esac
+STUB
+printf '#!/bin/bash\necho "FileVault is Off."\n' > "$TMP/bin-sipon/fdesetup"
+printf '#!/bin/bash\necho "MDM enrollment: No"\n' > "$TMP/bin-sipon/profiles"
+chmod +x "$TMP/bin-sipon"/*
+mkdir -p "$TMP/prefs-sip" "$TMP/prefs-fv"
+PATH="$TMP/bin-sipon:$PATH" MSTR_PREFS="$TMP/prefs-sip" MSTR_SYSTEM_LIBRARY="$TMP/syslib-empty" \
+    "$SH" install.sh --no-pull --check --scope=all --global >"$TMP/sip-global.out" 2>&1
+rc=$?
+[[ "$rc" -eq 2 ]] && ok "--check exits 2 when SIP is on (system-wide)" \
+    || bad "--check with SIP on exited $rc, want 2"
+grep -q 'SIP is still protecting' "$TMP/sip-global.out" \
+    && ok "SIP-on message is printed" || bad "SIP-on message missing"
+PATH="$TMP/bin-sipon:$PATH" MSTR_PREFS="$TMP/prefs-sip" MSTR_SYSTEM_LIBRARY="$TMP/syslib-empty" \
+    "$SH" install.sh --no-pull --check --scope=all --per-user >"$TMP/sip-user.out" 2>&1
+rc=$?
+[[ "$rc" -eq 2 ]] && ok "--check exits 2 when SIP is on (per-account)" \
+    || bad "--check --per-user with SIP on exited $rc, want 2"
+
+# FileVault on blocks system-wide mode, even with SIP and ARV off.
+mkdir -p "$TMP/bin-fv"
+cp "$TMP/bin-sipoff/csrutil" "$TMP/bin-fv/csrutil"
+printf '#!/bin/bash\necho "FileVault is On."\n' > "$TMP/bin-fv/fdesetup"
+printf '#!/bin/bash\necho "MDM enrollment: No"\n' > "$TMP/bin-fv/profiles"
+chmod +x "$TMP/bin-fv"/*
+PATH="$TMP/bin-fv:$PATH" MSTR_PREFS="$TMP/prefs-fv" MSTR_SYSTEM_LIBRARY="$TMP/syslib-empty" \
+    "$SH" install.sh --no-pull --check --scope=all --global >"$TMP/fv.out" 2>&1
+rc=$?
+[[ "$rc" -eq 2 ]] && ok "--check exits 2 when FileVault is on" \
+    || bad "--check with FileVault on exited $rc, want 2"
+grep -q 'FileVault: on' "$TMP/fv.out" && ok "FileVault-on line is printed" \
+    || bad "FileVault-on line missing"
+
+# --global and --user=<uid> are opposites, in either order.
+"$SH" install.sh --no-pull --check --scope=all --user=501 --global >"$TMP/conflict1.out" 2>&1
+[[ $? -eq 2 ]] && ok "--user before --global is rejected (exit 2)" \
+    || bad "--user --global was not rejected with exit 2"
+"$SH" install.sh --no-pull --check --scope=all --global --user=501 >"$TMP/conflict2.out" 2>&1
+[[ $? -eq 2 ]] && ok "--global before --user is rejected (exit 2)" \
+    || bad "--global --user was not rejected with exit 2"
 
 # ---------------------------------------------------------------------------
 section "multi-user notice"
@@ -372,6 +462,20 @@ bash bin/mstr ios --out="$TMP/ios-mstr.mobileconfig" >"$TMP/ios3.out" 2>&1
     || bad "mstr ios failed: $(tail -2 "$TMP/ios3.out" | tr '\n' ' ')"
 bash bin/mstr --help | grep -q 'mstr ios' && ok "mstr --help mentions ios" \
     || bad "mstr --help does not mention ios"
+bash lib/mstr-ios.sh --help >"$TMP/ios-help.out" 2>&1
+[[ $? -eq 0 ]] && grep -q 'usage: mstr-ios.sh' "$TMP/ios-help.out" \
+    && ok "mstr-ios --help exits 0" || bad "mstr-ios --help failed"
+mkdir -p "$TMP/ios dir"
+bash install.sh --no-pull --ios --out="$TMP/ios dir/My Profile.mobileconfig" >"$TMP/ios-space.out" 2>&1
+rc=$?
+[[ "$rc" -eq 0 && -s "$TMP/ios dir/My Profile.mobileconfig" ]] \
+    && ok "install.sh --ios keeps an --out path with spaces" \
+    || bad "install.sh --ios with a space in --out exited $rc: $(tail -2 "$TMP/ios-space.out" | tr '\n' ' ')"
+bash install.sh --no-pull --ios --print >"$TMP/ios-inst-print" 2>"$TMP/ios-inst-print.err"
+rc=$?
+[[ "$rc" -eq 0 ]] && head -1 "$TMP/ios-inst-print" | grep -q '<?xml' \
+    && ok "install.sh --ios --print writes the profile to stdout" \
+    || bad "install.sh --ios --print failed (exit $rc)"
 
 # ---------------------------------------------------------------------------
 section "terminal app"
@@ -402,6 +506,9 @@ if command -v python3 >/dev/null 2>&1; then
     TUI_LINES=20 TUI_COLS=70 run_tui "small terminal: down space enter" "n,down,space,enter" 0 com.apple.ScreenTimeSettingsAgent
     "$SH" lib/mstr-tui.sh </dev/null >/dev/null 2>&1
     [[ $? -eq 1 ]] && ok "refuses to run without a terminal" || bad "should refuse without a terminal"
+    "$SH" lib/mstr-tui.sh --help >"$TMP/tui-help.out" 2>&1
+    [[ $? -eq 0 ]] && grep -q 'usage: mstr-tui.sh' "$TMP/tui-help.out" \
+        && ok "mstr-tui --help exits 0 without a terminal" || bad "mstr-tui --help failed"
 else
     skip "terminal app (python3 missing)"
 fi
@@ -425,6 +532,7 @@ section "setup assistant sandbox"
 out=$("$SH" tests/setup.sh 2>&1)
 rc=$?
 n=$(printf '%s\n' "$out" | grep -c '^  ok')
+skipped=$((skipped + $(printf '%s\n' "$out" | grep -c '^  skip')))
 if [[ "$rc" -eq 0 ]]; then
     ok "setup assistant sandbox ($n checks)"
 else
@@ -474,6 +582,7 @@ section "pause/resume sandbox"
 out=$("$SH" tests/pause_resume.sh 2>&1)
 rc=$?
 n=$(printf '%s\n' "$out" | grep -c '^  ok')
+skipped=$((skipped + $(printf '%s\n' "$out" | grep -c '^  skip')))
 if [[ "$rc" -eq 0 ]]; then
     ok "pause/resume sandbox ($n checks)"
 else
@@ -486,12 +595,31 @@ section "patch sandbox"
 out=$("$SH" tests/patch_sandbox.sh 2>&1)
 rc=$?
 n=$(printf '%s\n' "$out" | grep -c '^  ok')
+skipped=$((skipped + $(printf '%s\n' "$out" | grep -c '^  skip')))
 if [[ "$rc" -eq 0 ]]; then
     ok "patch sandbox ($n checks)"
 else
     bad "patch sandbox ($n checks passed)"
     printf '%s\n' "$out" | grep -E '^  FAIL' | sed 's/^/        /'
 fi
+
+# ---------------------------------------------------------------------------
+section "README and docs"
+grep -q 'Permissive Security' README.md && ok "README explains Permissive Security" \
+    || bad "README does not mention Permissive Security"
+grep -q 'Apple Silicon M5' README.md && ok "README names the tested macOS 27 Mac" \
+    || bad "README does not name the tested macOS 27 Mac"
+grep -q 'all Intel Macs' README.md \
+    && bad "README still says all Intel Macs are affected on macOS 27" \
+    || ok "README no longer says all Intel Macs"
+grep -q 'Supported Macs and macOS versions' README.md \
+    && ok "README lists supported Macs and macOS versions" || bad "supported versions table missing"
+grep -q 'What MSTR changes' README.md \
+    && ok "README says what MSTR changes and does not" || bad "changes table missing"
+grep -q 'com.apple.dmd' docs/tui.svg && ok "docs/tui.svg shows com.apple.dmd" \
+    || bad "docs/tui.svg is missing com.apple.dmd"
+grep -q '%%' docs/tui.svg && bad "docs/tui.svg has an invalid %% size" \
+    || ok "docs/tui.svg width and height are valid"
 
 # ---------------------------------------------------------------------------
 section "shellcheck"

@@ -11,7 +11,7 @@
 # off and greys out "Enable Screen Time" in Settings. Apple enforces that key
 # only on a supervised device, so the profile says so when it is written.
 #
-# Usage: mstr-ios.sh [--out=FILE] [--print] [--lock|--removable]
+# Usage: mstr-ios.sh [--out=FILE] [--print] [--lock|--removable] [--help]
 #   --out=FILE  where to write the profile
 #               (default: ~/Desktop/MSTR-iPhone-iPad.mobileconfig)
 #   --print     write the profile to stdout instead, for piping or hosting.
@@ -29,18 +29,34 @@
 
 set -uo pipefail
 
+usage() {
+    cat <<'EOF'
+usage: mstr-ios.sh [--out=FILE] [--print] [--lock|--removable]
+
+  --out=FILE  where to write the profile
+              (default: ~/Desktop/MSTR-iPhone-iPad.mobileconfig)
+  --print     write the profile to stdout instead
+  --lock      the profile cannot be removed on the device
+  --removable the profile can be removed in Settings (default)
+  --help      this text
+
+Works only on a supervised iPhone or iPad. Changes nothing on this Mac.
+EOF
+}
+
 out=""
 print_only=0
 lock=0
 for arg in "$@"; do
     case "$arg" in
+        -h|--help) usage; exit 0 ;;
         --out=*) out=${arg#--out=} ;;
         --print) print_only=1 ;;
         --lock)  lock=1 ;;
         --removable) lock=0 ;;
         *)
             echo "mstr-ios: unknown option '$arg'" >&2
-            echo "usage: mstr-ios.sh [--out=FILE] [--print] [--lock|--removable]" >&2
+            usage >&2
             exit 1
             ;;
     esac

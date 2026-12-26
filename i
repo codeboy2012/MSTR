@@ -21,8 +21,7 @@ d=$(mktemp -d "${TMPDIR:-/tmp}/mstr.XXXXXX") || {
     echo "MSTR: could not create a temp dir" >&2
     exit 1
 }
-cleanup() { rm -rf "$d"; }
-trap cleanup EXIT
+trap 'rm -rf "$d"' EXIT
 
 fail() {
     echo "MSTR: $1" >&2
@@ -56,7 +55,11 @@ done
 [[ -n "$installer" ]] || fail "the archive has no MSTR install.sh"
 
 set -o pipefail
-bash "$installer" --ask-mode "$@" </dev/tty 2>&1 | tee "$log"
+# stdin is the pipe (curl | bash), so the questions read the terminal. With no
+# terminal at all (a cron job, a closed session) fall back to /dev/null so the
+# installer takes its non-interactive path instead of failing to open the tty.
+if { : </dev/tty; } 2>/dev/null; then input=/dev/tty; else input=/dev/null; fi
+bash "$installer" --ask-mode "$@" <"$input" 2>&1 | tee "$log"
 rc=${PIPESTATUS[0]}
 if [[ "$rc" -ne 0 ]]; then
     echo "MSTR: the installer stopped (exit $rc). Log: $log" >&2

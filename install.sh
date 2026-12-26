@@ -2,9 +2,11 @@
 #
 # MSTR installer -- one command, idempotent.
 #
-#     sudo bash install.sh [--debug] [--check] [--version] [--no-pull]
+#     sudo bash install.sh [--debug] [--check] [--version] [--no-pull] [--help]
 #                          [--scope=...] [--manual] [--jobs=...] [--list] [--ui]
-#                          [--global|--per-user|--user=<uid>] [--ask-mode] [--ios] [--out=FILE]
+#                          [--global|--per-user|--user=<uid>] [--ask-mode]
+#                          [--ios [--out=FILE|--print] [--lock|--removable]]
+#                          [--ref=<tag>] [--allow-managed]
 #
 # Does everything it can in one run: checks the two macOS prerequisites,
 # installs or refreshes the patch script and the boot daemon, applies the patch
@@ -59,10 +61,12 @@
 #              this Mac: the file is for another device.
 #   --out=FILE where --ios writes the profile
 #              (default: ~/Desktop/MSTR-iPhone-iPad.mobileconfig).
-#   --lock     with --ios: the profile cannot be removed on the device (the
-#              default). --removable writes one Settings can remove.
-#   --ui       build this Mac's status page into ~/Library/Caches/MSTR and open
-#              it. Read-only, no root needed, changes nothing.
+#   --lock     with --ios: the profile cannot be removed on the device.
+#   --removable with --ios: Settings can remove the profile (the default).
+#   --ui       open the terminal app: browse every service, pick a plan, press
+#              Enter to apply as root (or print the command as a normal user).
+#              It is a terminal screen, not an HTML status page. No root needed
+#              to look; nothing changes until you press Enter as root.
 #   --check    read-only readiness report, no changes. Exit 0 = already
 #              applied, 1 = can be applied, 2 = blocked by a prerequisite.
 #              Works without root.
@@ -75,6 +79,7 @@
 # stale clone is visible instead of silently behaving like an older version.
 #
 # Exit codes: 0 = done (patched now or already patched), 1 = something failed.
+# --check uses: 0 = already applied, 1 = can be applied, 2 = blocked.
 
 set -euo pipefail
 
@@ -113,6 +118,34 @@ blue()  { printf '\033[34m%s\033[0m\n' "$1"; }
 dim()   { printf '\033[2m%s\033[0m\n' "$1"; }
 plain() { printf '%s\n' "$1"; }
 
+usage() {
+    cat <<'EOF'
+usage: sudo bash install.sh [options]
+
+  --check                 read-only readiness report, no changes, no root
+                          (exit 0 = applied, 1 = can be applied, 2 = blocked)
+  --scope=SCOPE           all, screentime, family, signout, everything, custom
+  --manual                pick services one at a time (same as scope 6)
+  --jobs=label,label      manual selection for scripts (implies --scope=custom)
+  --global                force system-wide mode (sealed System volume patch)
+  --per-user              force per-account mode (this account only)
+  --user=<uid>            per-account mode for that account
+  --ask-mode              ask system-wide or this account before the checks
+  --allow-managed         continue on an MDM-enrolled Mac
+  --ui                    open the terminal app (Enter applies as root)
+  --list                  print every service MSTR can touch, then exit
+  --ios [--out=FILE]      write the iPhone/iPad profile (--print: to stdout;
+                          default removable; --lock: Settings cannot remove it)
+  --ref=<tag>             install exactly this tag; refuse if the clone differs
+  --no-pull               skip the self-update check
+  --debug                 print each decision and a shell trace to stderr
+  --version               print version and commit, then exit
+  -h, --help              show this help, then exit
+
+Exit codes: 0 = done, 1 = failed (--check: can be applied), 2 = blocked.
+EOF
+}
+
 # ---------------------------------------------------------------------------
 # 0. Options
 # ---------------------------------------------------------------------------
@@ -127,6 +160,7 @@ manual_jobs=""
 allow_managed=0
 ref=""
 mode_request=""
+global_request=0
 user_request=""
 ask_mode=0
 ios_profile=0
@@ -134,6 +168,7 @@ ios_out=""
 ios_lock=""
 for arg in "$@"; do
     case "$arg" in
+        -h|--help) usage; exit 0 ;;
         --debug)   debug=1 ;;
         --check)   check_only=1 ;;
         --version) show_version=1 ;;
@@ -146,7 +181,7 @@ for arg in "$@"; do
         --out=*)   ios_out=${arg#--out=} ;;
         --lock)    ios_lock=--lock ;;
         --removable) ios_lock=--removable ;;
-        --global)  mode_request=global ;;
+        --global)  mode_request=global; global_request=1 ;;
         --per-user) mode_request=user ;;
         --user=*)  mode_request=user; user_request=${arg#--user=} ;;
         --ask-mode) ask_mode=1 ;;
@@ -156,9 +191,7 @@ for arg in "$@"; do
         --jobs=*)  manual_jobs=${arg#--jobs=} ;;
         *)
             red "Unknown option: $arg"
-            echo "usage: sudo bash $0 [--debug] [--check] [--version] [--no-pull] [--ui] [--list] [--manual]"
-            echo "       [--scope=all|screentime|family|signout|everything|custom] [--jobs=label,label]"
-            echo "       [--global|--per-user|--user=<uid>] [--ask-mode] [--ios [--out=FILE|--print]]"
+            usage >&2
             exit 1
             ;;
     esac
@@ -169,6 +202,11 @@ case "$scope" in
 esac
 if [[ -n "$user_request" && ! "$user_request" =~ ^[0-9]+$ ]]; then
     red "Invalid --user value: $user_request (use the account's numeric uid)"
+    exit 2
+fi
+# --global (every account) and --user=<uid> (one account) are opposites.
+if [[ -n "$user_request" && "$global_request" -eq 1 ]]; then
+    red "--global and --user=<uid> cannot be used together"
     exit 2
 fi
 # --ref pins a release: never pull away from it, and refuse to run when the
@@ -514,13 +552,18 @@ fi
 # --ios: the profile is for an iPhone or iPad, not for this Mac, so this path
 # never pulls, never asks for root and changes nothing here.
 if [[ "$ios_profile" -eq 1 ]]; then
-    ios_arg=""
+    ios_args=()
     case "$ios_out" in
-        print) ios_arg="--print" ;;
+        print) ios_args+=("--print") ;;
         "")    ;;
-        *)     ios_arg="--out=$ios_out" ;;
+        *)     ios_args+=("--out=$ios_out") ;;
     esac
-    bash "$SRC_DIR/lib/mstr-ios.sh" $ios_arg $ios_lock
+    [[ -n "$ios_lock" ]] && ios_args+=("$ios_lock")
+    if [[ ${#ios_args[@]} -gt 0 ]]; then
+        bash "$SRC_DIR/lib/mstr-ios.sh" "${ios_args[@]}"
+    else
+        bash "$SRC_DIR/lib/mstr-ios.sh"
+    fi
     exit $?
 fi
 
@@ -530,8 +573,7 @@ fi
 # --version stay offline and never touch the working tree.
 # ---------------------------------------------------------------------------
 pull_once() {
-    ( export GIT_TERMINAL_PROMPT=0
-      git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" pull --ff-only --quiet </dev/null )
+    GIT_TERMINAL_PROMPT=0 git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" pull --ff-only --quiet </dev/null
 }
 
 if [[ "$check_only" -eq 0 && "$pull" -eq 1 && -d "$SRC_DIR/.git" ]]; then
@@ -543,9 +585,8 @@ if [[ "$check_only" -eq 0 && "$pull" -eq 1 && -d "$SRC_DIR/.git" ]]; then
         pulled=1
     elif [[ "$owner" != "root" ]] && command -v sudo >/dev/null 2>&1; then
         # root cannot read the user's login keychain; the clone's owner can.
-        if ( export GIT_TERMINAL_PROMPT=0
-             sudo -n -u "$owner" -H git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" \
-                 pull --ff-only --quiet </dev/null ) >/dev/null 2>&1; then
+        if GIT_TERMINAL_PROMPT=0 sudo -n -u "$owner" -H git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" \
+             pull --ff-only --quiet </dev/null >/dev/null 2>&1; then
             pulled=1
         fi
     fi
@@ -732,12 +773,15 @@ if [[ "$check_only" -eq 1 ]]; then
             green "  [ok] FileVault: off"
         else
             red "  [!!] FileVault: on -- Authenticated Root cannot be disabled until it is off"
+            result=2
         fi
     fi
-    if [[ "$managed" -eq 1 ]]; then
+    if [[ "$managed" -eq 1 && "$allow_managed" -eq 0 ]]; then
         red "  [!!] this Mac is enrolled with an MDM server (school/employer policy)"
         dim "         MSTR refuses unless --allow-managed is passed on purpose."
         result=2
+    elif [[ "$managed" -eq 1 ]]; then
+        dim "  [ok] managed Mac: allowed because --allow-managed was given"
     else
         green "  [ok] not managed by an MDM server"
     fi
@@ -809,7 +853,9 @@ if [[ "$check_only" -eq 1 ]]; then
     # A minor account stays unable to sign out because Apple decides that, so
     # point at the organizer -- and option 4 is not something to run at all.
     minor=0
-    minor_notice && minor=1 || true
+    if minor_notice; then
+        minor=1
+    fi
 
     echo
     if [[ "$result" -eq 2 ]]; then
@@ -839,10 +885,11 @@ fi
 # ---------------------------------------------------------------------------
 if [[ "$ui" -eq 1 ]]; then
     tui_out="$(mktemp)"
-    tui_user=""
-    [[ "$mode" == user ]] && tui_user="--user=$target_uid"
+    tui_args=(--out="$tui_out")
+    if [[ -n "$scope" ]]; then tui_args+=("--scope=$scope"); fi
+    if [[ "$mode" == user ]]; then tui_args+=("--user=$target_uid"); fi
     set +e
-    bash "$SRC_DIR/lib/mstr-tui.sh" --out="$tui_out" ${scope:+--scope="$scope"} $tui_user
+    bash "$SRC_DIR/lib/mstr-tui.sh" "${tui_args[@]}"
     tui_rc=$?
     set -e
     if [[ "$tui_rc" -ne 0 ]]; then
@@ -897,9 +944,11 @@ if [[ "$mode" == user ]]; then
   no Authenticated Root or FileVault change -- but launchd keeps its per-user
   overrides only with SIP off. With SIP on, macOS drops them at every boot.
 
-  Shut down, hold the power button, choose Options, then Terminal:
+  Shut down, hold the power button, choose Options. On Apple Silicon open
+  Utilities > Startup Security Utility > Reduced Security first, then Terminal:
       csrutil disable
-  Reboot back into macOS, then run this installer again.
+  That downgrades an Apple Silicon Mac to Permissive Security, which is what
+  MSTR needs. Reboot back into macOS, then run this installer again.
 EOF
         exit 1
     fi
@@ -927,8 +976,9 @@ else
     1. System Settings > Privacy & Security > FileVault > Turn Off
        (Authenticated Root cannot be disabled while FileVault is on)
     2. Shut down, hold the power button, choose Options. On Apple Silicon open
-       Utilities > Startup Security Utility > Reduced Security first, then
-       Terminal:
+       Utilities > Startup Security Utility > Reduced Security first. That is
+       only the starting point: `csrutil disable` below downgrades the Mac to
+       Permissive Security, which is what MSTR needs. In Terminal:
            csrutil disable
            csrutil authenticated-root disable
     3. Reboot back into macOS, then run this installer again.
@@ -1064,7 +1114,7 @@ for f in "$PATCHES_DEST"/*.patch; do
     [[ -f "$f" ]] || continue
     [[ -f "$SRC_DIR/patches/$(basename "$f")" ]] || rm -f "$f"
 done
-green "  [ok] $PATCHES_DEST ($(ls "$SRC_DIR/patches"/*.patch | wc -l | tr -d ' ') records, $patch_changed updated)"
+green "  [ok] $PATCHES_DEST ($(find "$SRC_DIR/patches" -maxdepth 1 -name '*.patch' -type f | wc -l | tr -d ' ') records, $patch_changed updated)"
 
 # Remember the choice: the daemon reads this to re-apply the same scope.
 if [[ "$scope" == custom ]]; then
@@ -1210,7 +1260,8 @@ else
     dim "the patch after macOS updates. After an update, Screen Time may be live for"
     dim "exactly one boot while the daemon re-seals; the next boot is clean."
 fi
-dim "iPhone/iPad: mstr ios writes a profile to AirDrop to them"
+dim "This installer changes this Mac only; iCloud and other devices are untouched."
+dim "iPhone/iPad: mstr ios writes a profile for a supervised device (AirDrop it there)."
 debug "finished with status 0"
 
 # Setup Assistant only: reboot so the new, sealed snapshot is the one that
