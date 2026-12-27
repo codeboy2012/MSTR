@@ -8,6 +8,9 @@ SHA-256 agree with the release tarball.
 
 ## v1.11.0 — 2026-12-27
 
+Release tarball `v1.11.0.tar.gz` SHA-256:
+`ba692fa089c6f86223529a9fad53962cf8f08f851b0518e6c0f33bdf36b5fe5b`
+
 ### Added
 
 - `tests/release_check.sh` and `tests/release_sandbox.sh`: a release gate that

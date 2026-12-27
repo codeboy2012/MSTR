@@ -13,7 +13,7 @@
 #   bash i /path/to/v1.11.0.tar.gz
 tag=v1.11.0
 url="https://github.com/codeboy2012/MSTR/archive/refs/tags/$tag.tar.gz"
-sha=""
+sha="ba692fa089c6f86223529a9fad53962cf8f08f851b0518e6c0f33bdf36b5fe5b"
 log="${MSTR_LOG:-/tmp/mstr-install.log}"
 
 local_src=""

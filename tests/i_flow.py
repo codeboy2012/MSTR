@@ -207,7 +207,14 @@ if (rc == 1 and "could not download" in out
 else:
     bad("failed download output was wrong (exit %d): %s" % (rc, out.strip()[:120]))
 
-rc, out, rdir_empty = run_i_with_curl(curl_writes_junk())
+i_unpinned = os.path.join(tmp, "i-unpinned")
+with open(i_copy) as f:
+    unpinned_body = re.sub(r'^sha="[^"]*"$', 'sha=""',
+                           f.read(), count=1, flags=re.M)
+with open(i_unpinned, "w") as f:
+    f.write(unpinned_body)
+os.chmod(i_unpinned, 0o755)
+rc, out, rdir_empty = run_i_with_curl(curl_writes_junk(), i_unpinned)
 if rc == 1 and "no SHA-256 pin" in out and (i_tag + ".tar.gz") in out:
     ok("an empty SHA-256 pin refuses a network download")
 else:
