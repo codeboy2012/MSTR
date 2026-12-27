@@ -10,10 +10,10 @@
 #
 # No network in Setup Assistant? Download the tarball on another Mac, copy it
 # over on a USB stick, then run:
-#   bash i /path/to/v1.10.0.tar.gz
-tag=v1.10.0
+#   bash i /path/to/v1.11.0.tar.gz
+tag=v1.11.0
 url="https://github.com/codeboy2012/MSTR/archive/refs/tags/$tag.tar.gz"
-sha="ca9c054d0dffbb4704221f100e8600dad37b1963b8838c199fc8314d2ebef2ed"
+sha=""
 log="${MSTR_LOG:-/tmp/mstr-install.log}"
 
 local_src=""
@@ -42,10 +42,9 @@ if [[ -n "${1:-}" && -f "${1:-}" ]]; then
 else
     src="$d/$tag.tar.gz"
     curl -fsSL "$url" -o "$src" || fail "could not download the installer"
-    if [[ -n "$sha" ]]; then
-        actual=$(shasum -a 256 "$src" | awk '{print $1}')
-        [[ "$actual" == "$sha" ]] || fail "downloaded file does not match the expected SHA-256"
-    fi
+    [[ -n "$sha" ]] || fail "this i has no SHA-256 pin for $tag; use a pinned release or pass a local tarball"
+    actual=$(shasum -a 256 "$src" | awk '{print $1}')
+    [[ "$actual" == "$sha" ]] || fail "downloaded file does not match the expected SHA-256"
 fi
 tar xzf "$src" -C "$d" || fail "could not unpack the installer"
 installer=""

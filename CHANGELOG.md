@@ -2,12 +2,63 @@
 
 Tags match `install.sh --version` (installer version and commit). `install.sh --ref=vX.Y.Z`
 refuses to run unless the clone is already checked out at that tag, so a
-known-good release stays reproducible.
+known-good release stays reproducible. `tests/release_check.sh` fails unless
+`VERSION`, the top changelog heading, the git tag, and `i`'s pinned tag and
+SHA-256 agree with the release tarball.
 
-## Unreleased
+## v1.11.0 — 2026-12-27
 
 ### Added
 
+- `tests/release_check.sh` and `tests/release_sandbox.sh`: a release gate that
+  fails when `install.sh` VERSION, the top CHANGELOG release heading, the git
+  tag `vX.Y.Z` (including its VERSION, changelog and `i` tag), or `i`'s pinned
+  tag and SHA-256 disagree, or when the release tarball content does not match
+  the tag tree. It accepts a local `--tarball=FILE` or downloads the GitHub tag
+  archive. The manual `release-check` GitHub workflow runs it, and README has
+  the release steps, including the gap before `i` gets its SHA-256 pin.
+- `update.sh`: one verified update command for a clone, `bash update.sh`, run
+  as the clone owner (not with `sudo`). It fetches release tags, checks a signed
+  tag against a trusted keyring or allowed-signers file, or checks the release
+  tarball SHA-256 passed with `--sha256=HEX` (from the release notes) for an
+  unsigned tag; the unpacked tree must also equal the tag commit tree. Only
+  then does it fast-forward the clean clone and run `install.sh --no-pull` (or
+  `uninstall.sh --no-pull` with `--uninstall`) through `sudo`. `--check`
+  verifies only, `--no-run` updates only the clone, and a clone that is ahead
+  of the newest release or has local or untracked files is refused (checked
+  again before sudo, because install.sh reads the working tree).
+- `tests/update_sandbox.sh`: local upstream tests for unsigned, signed,
+  untrusted-signer, bad-checksum and mismatched-tree releases, root refusal,
+  dirty and ahead clones, sudo handoff, and temporary ref/dir cleanup.
+- Per-account gap reporting in `install.sh --check`, `--dry-run`, the install
+  summary, `mstr status`, `mstr apply --dry-run` and the patch script. It names
+  the shared daemons left running for the chosen scope or manual pick:
+  `com.apple.familycontrols` can still enforce legacy Family Controls limits
+  (web content filters, app allow/deny lists, time allowances and curfews),
+  and `com.apple.remotemanagementd` still syncs and stores declarations while
+  `RemoteManagementAgent` is off, so user-scope declarations do not apply.
+  A manual pick that includes `com.apple.remotemanagementd` but not
+  `com.apple.RemoteManagementAgent` warns that user-scope declarations can
+  still apply.
+- `tests/run.sh`, `tests/dry_run.sh` and `tests/patch_sandbox.sh` check the gap
+  text, scope filtering and the manual-pick case.
+- `install.sh --dry-run` and `mstr apply --dry-run`: read-only previews that
+  need no root and change nothing. They never update the clone and skip the
+  `yes` prompt, show readiness blockers and any active pause, and list every service,
+  file, boot snapshot and reboot step. `mstr apply --dry-run` also accepts
+  `--jobs=` and `--scope=`, checks them, and writes no preference files.
+- `tests/dry_run.sh`: sandbox checks for both previews, including manual picks,
+  pause, already-patched and pending-reboot state, per-account mode, blockers
+  and that no files change.
+- `mstr diagnose`: a read-only report for bug reports showing the macOS version
+  and build, Mac model, security state (SIP filesystem protections,
+  Authenticated Root, FileVault), mode, scope, unknown Screen Time jobs and
+  recent log lines. Account names, home paths, the Mac's name and the
+  per-account uid are hidden before it prints; the boot log is used in
+  system-wide mode and the unified log in per-account mode.
+- Per-account login output now reaches the unified log: the login helper sends
+  each patch line through `logger` under the tag `disable-screentime-login`.
+  `mstr --log` and `mstr diagnose` read it with the same query.
 - `--help` on `install.sh`, `uninstall.sh`, `lib/mstr-tui.sh` and
   `lib/mstr-ios.sh`; an unknown option now prints the full usage.
 - `--check` exits `2` when FileVault is on (system-wide mode), and `--check
@@ -24,6 +75,20 @@ known-good release stays reproducible.
 
 ### Changed
 
+- `install.sh` and `uninstall.sh` no longer pull `main` or restart themselves
+  on new code. They use the clone as it is, so root runs only code already in
+  the clone. `--no-pull` is still accepted as a no-op for old scripts. README
+  now gives one safe update command: `bash update.sh`.
+- Per-account gap facts and wording now come from one read-only
+  `lib/disable-screentime.sh --gap` query, driven by the selected patch entries.
+  `install.sh`, `mstr status` and previews format that output, so scope rules
+  cannot drift. The install summary no longer prints the gap three times. The
+  Screen Time only scope notes that `com.apple.familycontrols` is outside the
+  scope, and every gap output also names App Store and media restrictions.
+- README now states the per-account gap exactly: which shared daemon can still
+  enforce legacy limits, why it cannot be per-account, and that Remote
+  Management user declarations need `RemoteManagementAgent`. Risks and FAQ
+  wording are updated to match.
 - Recovery steps now say Reduced Security is only the starting point on Apple
   Silicon: `csrutil disable` then downgrades the Mac to Permissive Security,
   which MSTR needs. The per-account refusal says the same.
@@ -43,9 +108,12 @@ known-good release stays reproducible.
   devices are untouched) and that the iPhone/iPad profile is for a supervised
   device.
 - `patches/15-com.apple.dmd.patch` says "macOS 26 and later".
-- `i` is pinned to the v1.10.0 tarball and checks its SHA-256 (commit
-  `6b1772c`, after the v1.10.0 tag). The v1.10.0 entry below no longer claims
-  this.
+- `i` pins one release tag and checks its tarball SHA-256. It refuses a
+  network download when the SHA-256 pin is empty instead of running an
+  unverified tarball. The v1.10.0 pin was added in commit `6b1772c` after the
+  v1.10.0 tag; v1.11.0 pins its tag now and gets its SHA-256 after the tag is
+  published. Users pass the same SHA-256 to `update.sh --sha256=HEX` for an
+  unsigned tag, or trust a signed tag.
 - `docs/tui.svg` shows all 15 services (adds `com.apple.dmd`) and has valid
   width and height.
 - README: macOS 27 wording (Apple Silicon only; no Intel Mac runs it), merged

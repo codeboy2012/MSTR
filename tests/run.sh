@@ -36,7 +36,7 @@ printf 'MSTR tests -- /bin/bash %s\n' "$(/bin/bash -c 'echo $BASH_VERSION')"
 
 # ---------------------------------------------------------------------------
 section "syntax"
-for f in install.sh uninstall.sh i lib/*.sh bin/mstr tests/run.sh tests/pause_resume.sh tests/patch_sandbox.sh tests/setup.sh tests/shellcheck.sh; do
+for f in install.sh uninstall.sh update.sh i lib/*.sh bin/mstr tests/run.sh tests/dry_run.sh tests/pause_resume.sh tests/patch_sandbox.sh tests/update_sandbox.sh tests/release_check.sh tests/release_sandbox.sh tests/setup.sh tests/shellcheck.sh; do
     if [[ ! -f "$f" ]]; then bad "bash -n $f (file is missing)"; continue; fi
     if "$SH" -n "$f" 2>"$TMP/err"; then ok "bash -n $f"; else bad "bash -n $f: $(head -1 "$TMP/err")"; fi
 done
@@ -314,6 +314,19 @@ grep -q 'Only .* is affected; other accounts keep Screen Time' "$TMP/peruser.out
 grep -q 'Authenticated Root and FileVault: not needed' "$TMP/peruser.out" \
     && ok "per-account mode does not require Authenticated Root or FileVault" \
     || bad "per-account prerequisites were wrong"
+grep -q 'Per-account gap: these shared system daemons stay running' "$TMP/peruser.out" \
+    && ok "--check shows the per-account gap" || bad "--check gap heading missing"
+grep -q 'com.apple.familycontrols: legacy Family Controls limits can still apply' "$TMP/peruser.out" \
+    && ok "--check names the Family Controls daemon gap" || bad "--check familycontrols gap missing"
+grep -q 'com.apple.remotemanagementd: declarations still sync and store' "$TMP/peruser.out" \
+    && ok "--check names the Remote Management daemon gap" || bad "--check remote gap missing"
+grep -q 'RemoteManagementAgent is off, so user-scope declarations do not apply' "$TMP/peruser.out" \
+    && ok "--check says the Remote Management user agent is off" || bad "--check remote agent gap missing"
+if grep -q 'Per-account gap' "$TMP/users.out"; then
+    bad "global --check showed a per-account gap"
+else
+    ok "global --check shows no per-account gap"
+fi
 
 # Guest and system accounts do not count.
 mkdir -p "$TMP/bin-guest"
@@ -547,6 +560,7 @@ cp bin/mstr "$TMP/status/bin/mstr"
 cat > "$TMP/status/lib/disable-screentime.sh" <<'STUB'
 #!/bin/bash
 case " $* " in
+    *" --gap "*) exec /bin/bash "$PWD/lib/disable-screentime.sh" "$@" ;;
     *" --check "*) exit "${MSTR_TEST_CHECK_RC:-0}" ;;
     *" --audit "*)
         if [[ "${MSTR_TEST_AUDIT:-1}" == 1 ]]; then
@@ -576,6 +590,278 @@ out=$(env $ST MSTR_TEST_CHECK_RC=1 MSTR_TEST_AUDIT=0 bash "$TMP/status/bin/mstr"
 grep -q 'mode:    per-account (uid 502)' <<<"$out" && ok "status shows per-account mode and uid" || bad "status per-account mode line missing"
 grep -q 'patch:   not applied for this account' <<<"$out" && ok "status says the account is not patched" || bad "status per-account patch line missing"
 grep -q 'audit:   no unknown Screen Time jobs' <<<"$out" && ok "status reports a clean audit" || bad "status clean audit line missing"
+grep -q 'gap:     shared system daemons stay on' <<<"$out" && ok "status shows the per-account gap" || bad "status gap line missing"
+grep -q 'com.apple.familycontrols: legacy Family Controls limits can still apply' <<<"$out" \
+    && ok "status names the Family Controls daemon gap" || bad "status familycontrols gap missing"
+grep -q 'com.apple.remotemanagementd: declarations still sync and store' <<<"$out" \
+    && ok "status names the Remote Management daemon gap" || bad "status remote gap missing"
+grep -q 'RemoteManagementAgent is off, so user-scope declarations do not apply' <<<"$out" \
+    && ok "status says the Remote Management user agent is off" || bad "status remote agent gap missing"
+
+printf 'screentime\n' > "$TMP/status/prefs/com.disable-screentime.scope"
+out=$(env $ST MSTR_TEST_CHECK_RC=1 MSTR_TEST_AUDIT=0 bash "$TMP/status/bin/mstr" status 2>&1)
+grep -q 'com.apple.remotemanagementd: declarations still sync and store' <<<"$out" \
+    && grep -q 'com.apple.familycontrols (not in this scope): legacy Family Controls limits can still apply' <<<"$out" \
+    && ok "status gap follows the saved scope (screentime)" || bad "status screentime gap wrong"
+
+printf 'signout\n' > "$TMP/status/prefs/com.disable-screentime.scope"
+out=$(env $ST MSTR_TEST_CHECK_RC=1 MSTR_TEST_AUDIT=0 bash "$TMP/status/bin/mstr" status 2>&1)
+if grep -q '^gap:' <<<"$out"; then bad "status showed a gap for signout scope"; else ok "status shows no gap for signout scope"; fi
+
+printf 'custom\n' > "$TMP/status/prefs/com.disable-screentime.scope"
+printf 'com.apple.remotemanagementd\n' > "$TMP/status/prefs/com.disable-screentime.jobs"
+out=$(env $ST MSTR_TEST_CHECK_RC=1 MSTR_TEST_AUDIT=0 bash "$TMP/status/bin/mstr" status 2>&1)
+grep -q 'RemoteManagementAgent is not in this pick, so user-scope declarations can still apply' <<<"$out" \
+    && ok "status gap warns when the Remote Management user agent is not picked" \
+    || bad "status custom remote gap wrong"
+printf 'com.apple.ScreenTimeAgent\n' > "$TMP/status/prefs/com.disable-screentime.jobs"
+out=$(env $ST MSTR_TEST_CHECK_RC=1 MSTR_TEST_AUDIT=0 bash "$TMP/status/bin/mstr" status 2>&1)
+if grep -q '^gap:' <<<"$out"; then bad "status showed a gap for an agent-only pick"; else ok "status shows no gap for an agent-only pick"; fi
+
+# ---------------------------------------------------------------------------
+section "mstr diagnose"
+mkdir -p "$TMP/diag/bin" "$TMP/diag/lib" "$TMP/diag/prefs" "$TMP/diag/stubs"
+cp bin/mstr "$TMP/diag/bin/mstr"
+cat > "$TMP/diag/lib/disable-screentime.sh" <<'STUB'
+#!/bin/bash
+case " $* " in
+    *" --audit "*)
+        case "${MSTR_TEST_AUDIT:-0}" in
+            1)    printf 'com.apple.newthing\t/usr/libexec/newthingd\n'; exit 1 ;;
+            fail) exit 2 ;;
+        esac
+        exit 0 ;;
+esac
+exit 0
+STUB
+cat > "$TMP/diag/stubs/sw_vers" <<'STUB'
+#!/bin/bash
+case "$1" in
+    -productVersion) echo "27.3.1" ;;
+    -buildVersion)   echo "26C91" ;;
+    *) echo "macOS" ;;
+esac
+STUB
+cat > "$TMP/diag/stubs/sysctl" <<'STUB'
+#!/bin/bash
+[[ "$*" == "-n hw.model" ]] && echo "Mac17,4" || echo "unknown"
+STUB
+cat > "$TMP/diag/stubs/csrutil" <<'STUB'
+#!/bin/bash
+if [[ "${MSTR_TEST_SECURITY:-off}" == on ]]; then state=enabled; else state=disabled; fi
+case "$*" in
+    *authenticated-root*) echo "Authenticated Root status: $state" ;;
+    *) echo "System Integrity Protection status: $state." ;;
+esac
+STUB
+cat > "$TMP/diag/stubs/fdesetup" <<'STUB'
+#!/bin/bash
+if [[ "${MSTR_TEST_SECURITY:-off}" == on ]]; then echo "FileVault is On."; else echo "FileVault is Off."; fi
+STUB
+cat > "$TMP/diag/stubs/scutil" <<'STUB'
+#!/bin/bash
+case "$*" in
+    *ComputerName*)  echo "Alice's MacBook Air" ;;
+    *LocalHostName*) echo "Alices-MacBook-Air" ;;
+    *) exit 1 ;;
+esac
+STUB
+printf '#!/bin/bash\necho "Alices-MacBook-Air.local"\n' > "$TMP/diag/stubs/hostname"
+cat > "$TMP/diag/stubs/id" <<'STUB'
+#!/bin/bash
+case "$*" in
+    "-F alice") echo "Alice Example" ;;
+    "-F bob")   echo "Bob Builder" ;;
+    -un)        echo "${MSTR_TEST_LOGIN:-alice}" ;;
+    -F)         echo "${MSTR_TEST_FULL:-Alice Example}" ;;
+    -u)         echo "501" ;;
+    *)          echo "${MSTR_TEST_LOGIN:-alice}" ;;
+esac
+STUB
+cat > "$TMP/diag/stubs/log" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" > "${MSTR_TEST_LOG_ARGS:-/dev/null}"
+printf 'Timestamp               Ty Process[PID:TID]\n'
+printf '2026-12-26 12:00:00.000 I  logger[1:2] disable-screentime-login: alice at /Users/alice/Library and /Users/carol/Notes gui/502\n'
+STUB
+chmod +x "$TMP/diag/stubs"/* "$TMP/diag/lib/disable-screentime.sh" "$TMP/diag/bin/mstr"
+cat > "$TMP/diag/daemon.log" <<'LOG'
+disable-screentime: account alice at /Users/alice/Library/Caches
+disable-screentime: Alice's MacBook Air Alices-MacBook-Air.local /Users/bob/secret
+disable-screentime: owner Alice Example
+disable-screentime: warning: unknown Screen Time job com.apple.newthing
+LOG
+printf 'global\n' > "$TMP/diag/prefs/com.disable-screentime.mode"
+printf 'all\n' > "$TMP/diag/prefs/com.disable-screentime.scope"
+DGE="PATH=$TMP/diag/stubs:$PATH HOME=/Users/alice MSTR_PREFS=$TMP/diag/prefs MSTR_LOG_FILE=$TMP/diag/daemon.log MSTR_TEST_LOG_ARGS=$TMP/diag/log.args"
+out=$(env $DGE MSTR_TEST_AUDIT=1 bash "$TMP/diag/bin/mstr" diagnose 2>&1)
+rc=$?
+[[ "$rc" -eq 0 ]] && ok "mstr diagnose runs without root" || bad "mstr diagnose exited $rc"
+grep -q 'macOS: 27.3.1 (build 26C91)' <<<"$out" && ok "diagnose shows the macOS version and build" || bad "diagnose macOS line missing"
+grep -q 'Mac model: Mac17,4' <<<"$out" && ok "diagnose shows the Mac model" || bad "diagnose Mac model missing"
+grep -q 'SIP filesystem protections: disabled' <<<"$out" && ok "diagnose shows SIP state" || bad "diagnose SIP line missing"
+grep -q 'Authenticated Root: disabled' <<<"$out" && ok "diagnose shows Authenticated Root state" || bad "diagnose Authenticated Root line missing"
+grep -q 'FileVault: off' <<<"$out" && ok "diagnose shows FileVault state" || bad "diagnose FileVault line missing"
+grep -q 'Mode: system-wide' <<<"$out" && ok "diagnose shows the mode" || bad "diagnose mode line missing"
+grep -q 'Scope: all' <<<"$out" && ok "diagnose shows the scope" || bad "diagnose scope line missing"
+grep -q 'com.apple.newthing (/usr/libexec/newthingd)' <<<"$out" \
+    && ok "diagnose lists unknown Screen Time jobs" || bad "diagnose unknown job missing"
+grep -q '<home>/Library/Caches' <<<"$out" && ok "diagnose hides the home path" || bad "diagnose did not hide the home path"
+grep -q '<computer>' <<<"$out" && grep -q '<host>' <<<"$out" \
+    && ok "diagnose hides the Mac name and hostname" || bad "diagnose did not hide the Mac name"
+grep -q 'owner <user>' <<<"$out" && ok "diagnose hides the account name and full name" \
+    || bad "diagnose did not hide the account name"
+grep -q 'warning: unknown Screen Time job com.apple.newthing' <<<"$out" \
+    && ok "diagnose keeps non-personal log text" || bad "diagnose damaged non-personal log text"
+if grep -qiE 'alice|/Users/|bob|MacBook Air|MacBook-Air|Alices' <<<"$out"; then
+    bad "diagnose leaked personal data"
+else
+    ok "diagnose output has no personal data"
+fi
+
+out=$(env $DGE MSTR_TEST_AUDIT=0 MSTR_TEST_SECURITY=on bash "$TMP/diag/bin/mstr" diagnose 2>&1)
+grep -q 'SIP filesystem protections: enabled' <<<"$out" \
+    && grep -q 'Authenticated Root: enabled' <<<"$out" \
+    && grep -q 'FileVault: on' <<<"$out" \
+    && ok "diagnose reports enabled security protections" || bad "diagnose did not report enabled protections"
+grep -A1 '^Unknown Screen Time jobs$' <<<"$out" | grep -q '^  none$' \
+    && ok "diagnose says when there are no unknown jobs" || bad "diagnose clean audit line missing"
+printf 'user\n' > "$TMP/diag/prefs/com.disable-screentime.mode"
+printf '502\n' > "$TMP/diag/prefs/com.disable-screentime.uid"
+printf 'screentime\n' > "$TMP/diag/prefs/com.disable-screentime.scope"
+out=$(env $DGE MSTR_TEST_AUDIT=0 bash "$TMP/diag/bin/mstr" diagnose 2>&1)
+grep -q 'Mode: per-account' <<<"$out" && ok "diagnose shows per-account mode" \
+    || bad "diagnose per-account mode missing"
+grep -q 'Scope: screentime' <<<"$out" && ok "diagnose shows the saved scope" \
+    || bad "diagnose saved scope missing"
+grep -q 'Recent log: unified log' <<<"$out" && grep -q '<home>/Notes' <<<"$out" \
+    && grep -q 'gui/<uid>' <<<"$out" \
+    && ok "diagnose reads and redacts the per-account unified log" \
+    || bad "diagnose per-account log missing or not redacted"
+if grep -q '502' <<<"$out" || grep -q 'Timestamp' <<<"$out" || grep -qi 'alice' <<<"$out"; then
+    bad "diagnose per-account output leaked an id or log header"
+else
+    ok "diagnose per-account output hides the uid and log header"
+fi
+grep -q 'process == "logger"' "$TMP/diag/log.args" \
+    && ok "diagnose reads login agent lines through logger" \
+    || bad "diagnose did not use the logger unified-log query"
+out=$(env $DGE MSTR_TEST_AUDIT=0 bash "$TMP/diag/bin/mstr" --log 2>&1)
+grep -q 'unified log (last 25 lines)' <<<"$out" && ! grep -q 'Timestamp' <<<"$out" \
+    && ok "mstr --log shows the per-account unified log tail" \
+    || bad "mstr --log did not show the per-account unified log tail"
+
+# Through sudo, the real user's full name must be hidden too, not just root's.
+printf 'global\n' > "$TMP/diag/prefs/com.disable-screentime.mode"
+printf 'all\n' > "$TMP/diag/prefs/com.disable-screentime.scope"
+rm -f "$TMP/diag/prefs/com.disable-screentime.uid"
+cat > "$TMP/diag/sudo.log" <<'LOG'
+disable-screentime-login: alice at /Users/alice/Private
+disable-screentime-login: Alice Example
+disable-screentime-login: Root Admin
+LOG
+out=$(env PATH="$TMP/diag/stubs:$PATH" HOME=/var/root SUDO_USER=alice \
+    MSTR_TEST_LOGIN=root MSTR_TEST_FULL="Root Admin" \
+    MSTR_PREFS="$TMP/diag/prefs" MSTR_LOG_FILE="$TMP/diag/sudo.log" \
+    MSTR_TEST_AUDIT=0 bash "$TMP/diag/bin/mstr" diagnose 2>&1)
+if grep -qiE 'alice|Alice Example|Root Admin|/Users/' <<<"$out"; then
+    bad "diagnose under sudo leaked the real user's full name"
+else
+    ok "diagnose under sudo hides both full names"
+fi
+grep -q '<home>/Private' <<<"$out" && ok "diagnose under sudo hides the real user's home" \
+    || bad "diagnose under sudo did not hide the real user's home"
+
+# No saved state, no log and a failed audit must be reported as unknown, not guessed.
+mkdir -p "$TMP/diag/empty-prefs"
+out=$(env PATH="$TMP/diag/stubs:$PATH" HOME=/Users/alice \
+    MSTR_PREFS="$TMP/diag/empty-prefs" MSTR_LOG_FILE="$TMP/diag/no-such.log" \
+    MSTR_TEST_AUDIT=fail bash "$TMP/diag/bin/mstr" diagnose 2>&1)
+grep -q 'Mode: not recorded' <<<"$out" && grep -q 'Scope: not recorded' <<<"$out" \
+    && ok "diagnose says when mode and scope are not recorded" \
+    || bad "diagnose guessed an unrecorded mode or scope"
+grep -A1 '^Unknown Screen Time jobs$' <<<"$out" | grep -q 'could not check' \
+    && ok "diagnose says when the audit could not run" \
+    || bad "diagnose claimed a clean audit when it could not run"
+grep -q 'no log at' <<<"$out" && ok "diagnose says when the log is missing" \
+    || bad "diagnose did not say the log is missing"
+bash bin/mstr --help | grep -q 'mstr diagnose' && ok "mstr --help mentions diagnose" \
+    || bad "mstr --help does not mention diagnose"
+grep -q 'mstr diagnose' README.md && ok "README documents mstr diagnose" \
+    || bad "README does not mention mstr diagnose"
+
+# ---------------------------------------------------------------------------
+section "login agent logging"
+mkdir -p "$TMP/login/prefs" "$TMP/login/stubs"
+printf 'user\n' > "$TMP/login/prefs/com.disable-screentime.mode"
+printf '502\n' > "$TMP/login/prefs/com.disable-screentime.uid"
+cat > "$TMP/login/stubs/id" <<'STUB'
+#!/bin/bash
+if [[ "${1:-}" == "-u" ]]; then echo 502; else /usr/bin/id "$@"; fi
+STUB
+cat > "$TMP/login/stubs/logger" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >> "${MSTR_TEST_LOGGER:?}"
+STUB
+cat > "$TMP/login/lib.sh" <<'STUB'
+#!/bin/bash
+echo "disable-screentime: switched off for gui/502 [screentime]"
+exit "${MSTR_TEST_LIB_RC:-0}"
+STUB
+chmod +x "$TMP/login/stubs"/* "$TMP/login/lib.sh"
+LOGIN_ENV="PATH=$TMP/login/stubs:$PATH MSTR_PREFS=$TMP/login/prefs MSTR_LIB=$TMP/login/lib.sh MSTR_TEST_LOGGER=$TMP/login/logger.log"
+: > "$TMP/login/logger.log"
+env $LOGIN_ENV /bin/bash lib/disable-screentime-login.sh
+rc=$?
+[[ "$rc" -eq 0 ]] && ok "login agent runs its patch library" \
+    || bad "login agent exited $rc"
+grep -q 'disable-screentime-login: disable-screentime: switched off for gui/502' "$TMP/login/logger.log" \
+    && ok "login agent sends its output to the unified log tag" \
+    || bad "login agent did not log its output"
+: > "$TMP/login/logger.log"
+env $LOGIN_ENV MSTR_TEST_LIB_RC=7 /bin/bash lib/disable-screentime-login.sh
+rc=$?
+[[ "$rc" -eq 7 ]] && ok "login agent keeps the patch library exit code" \
+    || bad "login agent exit code was $rc, want 7"
+
+# ---------------------------------------------------------------------------
+section "verified update sandbox"
+out=$("$SH" tests/update_sandbox.sh 2>&1)
+rc=$?
+n=$(printf '%s\n' "$out" | grep -c '^  ok')
+skipped=$((skipped + $(printf '%s\n' "$out" | grep -c '^  skip')))
+if [[ "$rc" -eq 0 ]]; then
+    ok "verified update sandbox ($n checks)"
+else
+    bad "verified update sandbox ($n checks passed)"
+    printf '%s\n' "$out" | grep -E '^  (FAIL|skip)' | sed 's/^/        /'
+fi
+
+# ---------------------------------------------------------------------------
+section "release check sandbox"
+out=$("$SH" tests/release_sandbox.sh 2>&1)
+rc=$?
+n=$(printf '%s\n' "$out" | grep -c '^  ok')
+skipped=$((skipped + $(printf '%s\n' "$out" | grep -c '^  skip')))
+if [[ "$rc" -eq 0 ]]; then
+    ok "release check sandbox ($n checks)"
+else
+    bad "release check sandbox ($n checks passed)"
+    printf '%s\n' "$out" | grep -E '^  (FAIL|skip)' | sed 's/^/        /'
+fi
+
+# ---------------------------------------------------------------------------
+section "dry-run sandbox"
+out=$("$SH" tests/dry_run.sh 2>&1)
+rc=$?
+n=$(printf '%s\n' "$out" | grep -c '^  ok')
+skipped=$((skipped + $(printf '%s\n' "$out" | grep -c '^  skip')))
+if [[ "$rc" -eq 0 ]]; then
+    ok "dry-run sandbox ($n checks)"
+else
+    bad "dry-run sandbox ($n checks passed)"
+    printf '%s\n' "$out" | grep -E '^  FAIL' | sed 's/^/        /'
+fi
 
 # ---------------------------------------------------------------------------
 section "pause/resume sandbox"
@@ -616,6 +902,14 @@ grep -q 'Supported Macs and macOS versions' README.md \
     && ok "README lists supported Macs and macOS versions" || bad "supported versions table missing"
 grep -q 'What MSTR changes' README.md \
     && ok "README says what MSTR changes and does not" || bad "changes table missing"
+grep -q 'bash update.sh' README.md && ok "README gives the safe update command" \
+    || bad "README does not give bash update.sh"
+grep -q 'tests/release_check.sh' README.md \
+    && ok "README documents the release check" || bad "README does not mention release_check.sh"
+grep -q 'signed tag' README.md && grep -q -- '--sha256=HEX' README.md \
+    && grep -q 'pinned' README.md \
+    && ok "README explains signed tags and checksum pins" \
+    || bad "README does not explain update verification"
 grep -q 'com.apple.dmd' docs/tui.svg && ok "docs/tui.svg shows com.apple.dmd" \
     || bad "docs/tui.svg is missing com.apple.dmd"
 grep -q '%%' docs/tui.svg && bad "docs/tui.svg has an invalid %% size" \

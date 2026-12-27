@@ -3,7 +3,7 @@
 # MSTR uninstaller -- the installer in reverse.
 #
 #     sudo bash uninstall.sh [--scope=all|screentime|family|signout|everything|custom]
-#                            [--no-pull] [--dry-run] [--help]
+#                            [--dry-run] [--help]
 #
 # Asks what to bring back (the same six choices as the installer), re-enables
 # those jobs on the sealed System volume by
@@ -24,9 +24,9 @@
 # Jobs outside the scope you pick stay disabled. Turning them back on later means
 # running this again with a wider --scope.
 #
-# Like the installer it pulls the newest commit first and restarts itself on that
-# code, so an uninstall never runs against a stale clone. The pull is best
-# effort: --no-pull skips it, and a failure just carries on with what it has.
+# Like the installer it uses this clone as it is: it never pulls main or
+# restarts itself on new code. To move the clone to a verified release first,
+# run `bash update.sh --uninstall` (not with sudo).
 
 set -euo pipefail
 
@@ -65,7 +65,7 @@ usage: sudo bash uninstall.sh [options]
 
   --scope=SCOPE   all, screentime, family, signout, everything, custom
   --dry-run       print the restore plan and files, change nothing; no root
-  --no-pull       skip the self-update check
+  --no-pull       accepted for old scripts; uninstall.sh never pulls
   -h, --help      show this help, then exit
 
 Without --scope, asks what to bring back (6 = the saved manual selection).
@@ -76,13 +76,12 @@ EOF
 # 0. Options
 # ---------------------------------------------------------------------------
 scope=""
-pull=1
 dry=0
 for arg in "$@"; do
     case "$arg" in
         -h|--help) usage; exit 0 ;;
         --scope=*) scope=${arg#--scope=} ;;
-        --no-pull) pull=0 ;;
+        --no-pull) ;;   # old scripts pass this; MSTR never pulls in uninstall.sh
         --dry-run) dry=1 ;;
         *)
             red "Unknown option: $arg"
@@ -182,43 +181,6 @@ resolve_scope() {
 }
 
 COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-
-# ---------------------------------------------------------------------------
-# 0b. Self-update: pull the newest commit, then restart on it.
-# Best effort only -- a failure here never stops an uninstall.
-# ---------------------------------------------------------------------------
-pull_once() {
-    GIT_TERMINAL_PROMPT=0 git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" pull --ff-only --quiet </dev/null
-}
-
-if [[ "$pull" -eq 1 && "$dry" -eq 0 && -d "$SRC_DIR/.git" ]]; then
-    owner="$(stat -f '%Su' "$SRC_DIR" 2>/dev/null || echo root)"
-    group="$(stat -f '%Sg' "$SRC_DIR" 2>/dev/null || echo wheel)"
-    pulled=0
-    dim "  [..] checking for updates"
-    if pull_once >/dev/null 2>&1; then
-        pulled=1
-    elif [[ "$owner" != "root" ]] && command -v sudo >/dev/null 2>&1; then
-        # root cannot read the user's login keychain; the clone's owner can.
-        if GIT_TERMINAL_PROMPT=0 sudo -n -u "$owner" -H git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" \
-             pull --ff-only --quiet </dev/null >/dev/null 2>&1; then
-            pulled=1
-        fi
-    fi
-    if [[ "$pulled" -eq 1 ]]; then
-        if [[ "$owner" != "root" ]]; then
-            chown -R "$owner:$group" "$SRC_DIR" 2>/dev/null || true
-        fi
-        after="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-        if [[ "$after" != "$COMMIT" ]]; then
-            green "  [ok] updated $COMMIT -> $after, restarting on the new version"
-            exec /bin/bash "$0" "$@"
-        fi
-        dim "  [ok] already up to date (commit $COMMIT)"
-    else
-        dim "  [..] update check failed; continuing with commit $COMMIT"
-    fi
-fi
 
 # ---------------------------------------------------------------------------
 # 1. Root

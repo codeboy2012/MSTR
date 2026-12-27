@@ -16,7 +16,8 @@ set -uo pipefail
 PREFS="${MSTR_PREFS:-/Library/Preferences}"
 MODE_FILE="$PREFS/com.disable-screentime.mode"
 UID_FILE="$PREFS/com.disable-screentime.uid"
-LIB=/Library/Scripts/disable-screentime.sh
+# MSTR_LIB moves the patch library, so tests/ can run this helper without /Library.
+LIB="${MSTR_LIB:-/Library/Scripts/disable-screentime.sh}"
 
 [[ -r "$MODE_FILE" ]] || exit 0
 [[ "$(tr -d '[:space:]' < "$MODE_FILE" 2>/dev/null)" == user ]] || exit 0
@@ -25,4 +26,14 @@ saved="$(tr -dc '0-9' < "$UID_FILE" 2>/dev/null || true)"
 [[ -n "$saved" && "$saved" == "$(id -u)" ]] || exit 0
 
 [[ -f "$LIB" ]] || exit 0
-exec /bin/bash "$LIB" --user="$saved"
+
+out=$(/bin/bash "$LIB" --user="$saved" 2>&1)
+rc=$?
+# launchd discards this agent's output, so send each line to the unified log
+# under a tag that mstr --log and mstr diagnose both search for.
+if [[ -n "$out" ]]; then
+    while IFS= read -r line; do
+        logger -t disable-screentime-login -- "disable-screentime-login: $line" 2>/dev/null || true
+    done <<<"$out"
+fi
+exit "$rc"

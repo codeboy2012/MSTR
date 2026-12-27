@@ -9,6 +9,7 @@ is changed.
 """
 import os
 import pty
+import re
 import select
 import shutil
 import subprocess
@@ -77,11 +78,13 @@ with open(os.path.join(pkg, "lib", "disable-screentime.sh"), "w") as f:
             '  *" --check "*) exit 1 ;;\n'
             'esac\n'
             'exit 0\n')
-tarball = os.path.join(tmp, "v1.10.0.tar.gz")
-with tarfile.open(tarball, "w:gz") as tf:
-    tf.add(os.path.join(tmp, "pkg", "MSTR-main"), arcname="MSTR-main")
 i_copy = os.path.join(tmp, "i")
 shutil.copy(os.path.join(repo, "i"), i_copy)
+with open(i_copy) as f:
+    i_tag = re.search(r'^tag=(\S+)$', f.read(), re.M).group(1)
+tarball = os.path.join(tmp, i_tag + ".tar.gz")
+with tarfile.open(tarball, "w:gz") as tf:
+    tf.add(os.path.join(tmp, "pkg", "MSTR-main"), arcname="MSTR-main")
 
 run_dir = os.path.join(tmp, "run")
 prefs = os.path.join(tmp, "prefs")
@@ -178,7 +181,7 @@ else:
 print("\ndownload failures")
 
 
-def run_i_with_curl(curl_body):
+def run_i_with_curl(curl_body, script=None):
     failbin = os.path.join(tmp, "failbin")
     os.makedirs(failbin, exist_ok=True)
     write(os.path.join(failbin, "curl"), curl_body)
@@ -186,27 +189,44 @@ def run_i_with_curl(curl_body):
     env["PATH"] = failbin + ":" + env["PATH"]
     finally_dir = tempfile.mkdtemp(prefix="run-", dir=run_dir)
     env["TMPDIR"] = finally_dir
-    p = subprocess.run(["/bin/bash", i_copy], env=env, stdin=subprocess.DEVNULL,
+    p = subprocess.run(["/bin/bash", script or i_copy], env=env,
+                       stdin=subprocess.DEVNULL,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return (p.returncode, p.stdout.decode() + p.stderr.decode(), finally_dir)
 
 
+def curl_writes_junk():
+    return ('#!/bin/bash\nwhile [ $# -gt 0 ]; do '
+            'if [ "$1" = "-o" ]; then echo junk > "$2"; fi; shift; done\nexit 0\n')
+
+
 rc, out, rdir = run_i_with_curl('#!/bin/bash\nexit 7\n')
 if (rc == 1 and "could not download" in out
-        and "github.com/codeboy2012/MSTR/archive/refs/tags/v1.10.0.tar.gz" in out):
+        and ("github.com/codeboy2012/MSTR/archive/refs/tags/%s.tar.gz" % i_tag) in out):
     ok("a failed download prints the URL and exits 1")
 else:
     bad("failed download output was wrong (exit %d): %s" % (rc, out.strip()[:120]))
 
-rc, out, rdir2 = run_i_with_curl(
-    '#!/bin/bash\nwhile [ $# -gt 0 ]; do '
-    'if [ "$1" = "-o" ]; then echo junk > "$2"; fi; shift; done\nexit 0\n')
-if rc == 1 and "SHA-256" in out and "v1.10.0.tar.gz" in out:
+rc, out, rdir_empty = run_i_with_curl(curl_writes_junk())
+if rc == 1 and "no SHA-256 pin" in out and (i_tag + ".tar.gz") in out:
+    ok("an empty SHA-256 pin refuses a network download")
+else:
+    bad("empty pin output was wrong (exit %d): %s" % (rc, out.strip()[:120]))
+
+i_pinned = os.path.join(tmp, "i-pinned")
+with open(i_copy) as f:
+    pinned_body = re.sub(r'^sha="[^"]*"$', 'sha="' + ('0' * 64) + '"',
+                         f.read(), count=1, flags=re.M)
+with open(i_pinned, "w") as f:
+    f.write(pinned_body)
+os.chmod(i_pinned, 0o755)
+rc, out, rdir2 = run_i_with_curl(curl_writes_junk(), i_pinned)
+if rc == 1 and "SHA-256" in out and (i_tag + ".tar.gz") in out:
     ok("a checksum mismatch prints the URL and exits 1")
 else:
     bad("checksum mismatch output was wrong (exit %d): %s" % (rc, out.strip()[:120]))
 
-if not os.listdir(rdir) and not os.listdir(rdir2):
+if not os.listdir(rdir) and not os.listdir(rdir_empty) and not os.listdir(rdir2):
     ok("failed runs leave no temp dir behind")
 else:
     bad("failed runs left temp files")

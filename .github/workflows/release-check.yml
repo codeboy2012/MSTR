@@ -1,0 +1,14 @@
+name: release-check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  release-check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Release metadata, tag, i pin and tarball
+        run: bash tests/release_check.sh

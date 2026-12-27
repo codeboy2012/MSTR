@@ -401,6 +401,43 @@ out=$(run_patch um "$TMP/apfs-one.plist" --user=501 --scope=screentime 2>&1); rc
 [[ ! -e "$TMP/launch-um/com.apple.familycircled" ]] \
     && ok "services outside the scope are untouched" \
     || bad "per-account mode touched an out-of-scope service"
+grep -q 'gap: com.apple.remotemanagementd: declarations still sync and store.' <<<"$out" \
+    && ok "per-account apply prints the Remote Management gap" \
+    || bad "per-account apply Remote Management gap missing"
+grep -q 'RemoteManagementAgent is off, so user-scope declarations do not apply' <<<"$out" \
+    && ok "per-account apply says the Remote Management user agent is off" \
+    || bad "per-account apply user agent gap missing"
+grep -q 'gap: com.apple.familycontrols (not in this scope): legacy Family Controls limits can still apply' <<<"$out" \
+    && ok "screentime apply shows the out-of-scope Family Controls gap" \
+    || bad "screentime apply Family Controls gap missing"
+
+new_device umall
+out=$(run_patch umall "$TMP/apfs-one.plist" --user=501 --scope=all 2>&1); rc=$?
+[[ "$rc" -eq 0 ]] && grep -q 'switched off 10 per-session service(s) for gui/501' <<<"$out" \
+    && ok "per-account all disables its 10 session services" \
+    || bad "per-account all apply (exit $rc): $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
+grep -q 'gap: com.apple.familycontrols: legacy Family Controls limits can still apply' <<<"$out" \
+    && ok "per-account apply prints the Family Controls gap" \
+    || bad "per-account apply Family Controls gap missing"
+grep -q 'App Store and media restrictions' <<<"$out" \
+    && ok "per-account apply lists the legacy restriction types" \
+    || bad "per-account apply restriction list missing"
+grep -q 'gap: com.apple.remotemanagementd: declarations still sync and store.' <<<"$out" \
+    && ok "per-account all prints the Remote Management gap" \
+    || bad "per-account all Remote Management gap missing"
+[[ ! -e "$TMP/launch-umall/com.apple.familycontrols" && ! -e "$TMP/launch-umall/com.apple.remotemanagementd" ]] \
+    && ok "per-account all leaves both shared daemons untouched" \
+    || bad "per-account all touched a shared daemon"
+
+new_device umcustom
+printf 'com.apple.ScreenTimeAgent\ncom.apple.remotemanagementd\n' > "$TMP/prefs-umcustom/com.disable-screentime.jobs"
+out=$(run_patch umcustom "$TMP/apfs-one.plist" --user=501 --scope=custom 2>&1); rc=$?
+[[ "$rc" -eq 0 ]] && grep -q 'switched off 1 per-session service(s) for gui/501' <<<"$out" \
+    && ok "per-account custom disables only the picked agent" \
+    || bad "per-account custom apply (exit $rc): $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
+grep -q 'RemoteManagementAgent is not in this pick, so user-scope declarations can still apply' <<<"$out" \
+    && ok "custom pick warns when the Remote Management user agent stays on" \
+    || bad "custom pick Remote Management warning missing"
 
 chk=$(run_patch um "$TMP/apfs-one.plist" --user=501 --scope=screentime --check >/dev/null 2>&1; echo $?)
 [[ "$chk" -eq 0 ]] && ok "--check accepts the per-account state" || bad "--check exited $chk for per-account mode"

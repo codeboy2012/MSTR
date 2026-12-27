@@ -2,8 +2,8 @@
 #
 # MSTR installer -- one command, idempotent.
 #
-#     sudo bash install.sh [--debug] [--check] [--version] [--no-pull] [--help]
-#                          [--scope=...] [--manual] [--jobs=...] [--list] [--ui]
+#     sudo bash install.sh [--debug] [--check] [--dry-run] [--version]
+#                          [--help] [--scope=...] [--manual] [--jobs=...] [--list] [--ui]
 #                          [--global|--per-user|--user=<uid>] [--ask-mode]
 #                          [--ios [--out=FILE|--print] [--lock|--removable]]
 #                          [--ref=<tag>] [--allow-managed]
@@ -33,13 +33,14 @@
 # sealed system-wide patch even with several accounts; --per-user forces
 # per-account mode on a single-account Mac.
 #
-# Before doing anything it pulls the newest commit and restarts itself on that
-# code, so a clone that is behind never installs an older version than the one on
-# GitHub. The pull is best effort: offline, no credentials, local edits or a
-# detached HEAD just mean "carry on with the code we have".
+# It uses this clone as it is: it never pulls main, never fetches an update and
+# never restarts itself on new code. To update from a release, run
+# `bash update.sh` in the clone (not with sudo). update.sh verifies a signed
+# release tag or the release tarball SHA-256 first, moves the clone to that
+# verified tree, then runs this installer as root.
 #
 # Flags (all optional, none change what a plain run installs):
-#   --no-pull  skip the update check; use the clone exactly as it is.
+#   --no-pull  accepted for old scripts; install.sh never pulls or updates.
 #   --scope=all|screentime|family|signout|everything|custom   pick directly.
 #   --manual   choose individual services interactively (same as option 6).
 #   --jobs=label,label   the manual selection, for scripts; implies
@@ -70,6 +71,9 @@
 #   --check    read-only readiness report, no changes. Exit 0 = already
 #              applied, 1 = can be applied, 2 = blocked by a prerequisite.
 #              Works without root.
+#   --dry-run  read-only preview: list every planned service, file, boot
+#              snapshot and reboot step, then stop. No root needed and nothing
+#              is changed.
 #   --version  print this clone's version and commit and exit. No root needed.
 #   --debug    print everything that decides each step (raw csrutil, fdesetup,
 #              diskutil output, plist values, file hashes, launchd state) plus a
@@ -85,7 +89,7 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-VERSION="1.10.0"
+VERSION="1.11.0"
 # safe.directory only for this one path: as root, git otherwise refuses a
 # user-owned repo with "dubious ownership" and the stamp would read "unknown".
 COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -108,6 +112,8 @@ PREFS="${MSTR_PREFS:-/Library/Preferences}"
 SCOPE_FILE="$PREFS/com.disable-screentime.scope"
 JOBS_FILE="$PREFS/com.disable-screentime.jobs"
 STATE_FILE="$PREFS/com.disable-screentime.state"
+ORIG_FILE="$PREFS/com.disable-screentime.orig"
+PAUSE_FILE="$PREFS/com.disable-screentime.pause"
 MODE_FILE="$PREFS/com.disable-screentime.mode"
 UID_FILE="$PREFS/com.disable-screentime.uid"
 PATCHES_DEST="/Library/Scripts/patches"
@@ -124,6 +130,8 @@ usage: sudo bash install.sh [options]
 
   --check                 read-only readiness report, no changes, no root
                           (exit 0 = applied, 1 = can be applied, 2 = blocked)
+  --dry-run               preview services, files, snapshot and reboot;
+                          no root, no changes
   --scope=SCOPE           all, screentime, family, signout, everything, custom
   --manual                pick services one at a time (same as scope 6)
   --jobs=label,label      manual selection for scripts (implies --scope=custom)
@@ -137,7 +145,8 @@ usage: sudo bash install.sh [options]
   --ios [--out=FILE]      write the iPhone/iPad profile (--print: to stdout;
                           default removable; --lock: Settings cannot remove it)
   --ref=<tag>             install exactly this tag; refuse if the clone differs
-  --no-pull               skip the self-update check
+                          (checks the checkout only; update.sh verifies releases)
+  --no-pull               accepted for old scripts; install.sh never pulls
   --debug                 print each decision and a shell trace to stderr
   --version               print version and commit, then exit
   -h, --help              show this help, then exit
@@ -151,8 +160,8 @@ EOF
 # ---------------------------------------------------------------------------
 debug=0
 check_only=0
+dry_run=0
 show_version=0
-pull=1
 ui=0
 list=0
 scope=""
@@ -171,8 +180,9 @@ for arg in "$@"; do
         -h|--help) usage; exit 0 ;;
         --debug)   debug=1 ;;
         --check)   check_only=1 ;;
+        --dry-run) dry_run=1 ;;
         --version) show_version=1 ;;
-        --no-pull) pull=0 ;;
+        --no-pull) ;;   # old scripts pass this; MSTR never pulls in install.sh
         --ui)      ui=1 ;;
         --list)    list=1 ;;
         --manual)  scope=custom ;;
@@ -209,10 +219,10 @@ if [[ -n "$user_request" && "$global_request" -eq 1 ]]; then
     red "--global and --user=<uid> cannot be used together"
     exit 2
 fi
-# --ref pins a release: never pull away from it, and refuse to run when the
-# clone is somewhere else, so "the version that worked" can be reproduced.
+# --ref pins a checkout, and refuses to run when the clone is somewhere else,
+# so "the version that worked" can be reproduced. It does not verify the tag;
+# update.sh does that before moving a clone to a release.
 if [[ -n "$ref" ]]; then
-    pull=0
     want=$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --verify "${ref}^{commit}" 2>/dev/null || true)
     have=$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse HEAD 2>/dev/null || true)
     if [[ -z "$want" ]]; then
@@ -220,9 +230,10 @@ if [[ -n "$ref" ]]; then
         dim   "         tags in this clone: $(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" tag -l | tr '\n' ' ')"
         exit 1
     fi
-    if [[ "$want" != "$have" ]]; then
+        if [[ "$want" != "$have" ]]; then
         red "  [fail] this clone is at $COMMIT, not $ref"
-        dim   "         git -C \"$SRC_DIR\" fetch --tags && git -C \"$SRC_DIR\" checkout $ref"
+        dim "         use a clone checked out at $ref, or verify and update with:"
+        dim "         bash update.sh --tag=$ref"
         exit 1
     fi
     green "  [ok] pinned to $ref ($COMMIT)"
@@ -444,7 +455,9 @@ scope_label() {
         signout)    echo "Sign Out only (Screen Time kept)" ;;
         everything) echo "Everything" ;;
         custom)
-            if [[ -r "$JOBS_FILE" ]]; then
+            if [[ -n "${MANUAL_JOBS:-}" ]]; then
+                echo "Manual ($(printf '%s\n' "$MANUAL_JOBS" | grep -c .) services)"
+            elif [[ -r "$JOBS_FILE" ]]; then
                 echo "Manual ($(sed '/^$/d' "$JOBS_FILE" | wc -l | tr -d ' ') services)"
             else
                 echo "Manual"
@@ -517,6 +530,23 @@ multiuser_notice() {
     return 0
 }
 
+# Per-account mode leaves the shared system daemons running. The patch library
+# owns the scope rules and wording; this only formats its --gap output.
+per_account_gap() {
+    local gaps line args=(--gap --scope="$scope")
+    [[ "$mode" == user ]] || return 0
+    if [[ "$scope" == custom && -n "${MANUAL_JOBS:-}" ]]; then
+        args+=("--jobs=$(printf '%s' "$MANUAL_JOBS" | tr '\n' ',')")
+    fi
+    gaps=$(bash "$SRC_DIR/lib/disable-screentime.sh" "${args[@]}" 2>/dev/null) || return 0
+    [[ -n "$gaps" ]] || return 0
+    plain "  Per-account gap: these shared system daemons stay running."
+    while IFS= read -r line; do
+        [[ -n "$line" ]] && plain "    $line"
+    done <<<"$gaps"
+    plain "    MSTR cannot switch these daemons off for one account."
+}
+
 # The one explanation both --check and a refused option 4 need. Prints nothing
 # and returns 1 when the account is not a minor.
 minor_notice() {
@@ -535,6 +565,380 @@ minor_notice() {
     plain "       Screen Time -> Turn Off Screen Time -- or remove this Mac from"
     plain "       the account at appleid.apple.com."
     return 0
+}
+
+# Manual: the picker, --jobs=..., or the selection already saved on this Mac.
+# Sets MANUAL_JOBS and fails before anything is done when no valid pick exists.
+resolve_manual_plan() {
+    local label
+    [[ "$scope" == custom ]] || return 0
+    if [[ -z "$MANUAL_JOBS" && -t 0 ]]; then
+        manual_choose
+    fi
+    if [[ -z "$MANUAL_JOBS" && -r "$JOBS_FILE" ]]; then
+        MANUAL_JOBS=$(sed '/^$/d' "$JOBS_FILE")
+    fi
+    if [[ -z "$MANUAL_JOBS" ]]; then
+        red "  [fail] manual mode needs a terminal, or --jobs=label,label (see --list)"
+        exit 1
+    fi
+    while read -r label; do
+        [[ -n "$label" ]] || continue
+        if ! patch_rows | cut -f2 | grep -qx "$label"; then
+            red "  [fail] unknown service: $label (see --list)"
+            exit 1
+        fi
+    done <<<"$MANUAL_JOBS"
+}
+
+# label -> "kind<TAB>plist name" from the catalogue, for the System-volume
+# files a system-wide patch would edit. Own variables only.
+catalogue_plist() {
+    # shellcheck disable=SC2034 # the other values come from the sourced patch file
+    local want="$1" f LABEL="" KIND="" TITLE="" BUNDLE="" EXEC="" SCOPES="" SIMPLE="" DETAIL="" PLIST=""
+    for f in "$SRC_DIR/patches"/*.patch; do
+        [[ -f "$f" ]] || continue
+        # shellcheck disable=SC1090
+        . "$f" >/dev/null 2>&1 || continue
+        if [[ "$LABEL" == "$want" ]]; then
+            printf '%s\t%s\n' "$KIND" "${PLIST:-$LABEL}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+print_system_plists() {   # labels...
+    local labels="$1" label map kind pname
+    while IFS= read -r label; do
+        [[ -n "$label" ]] || continue
+        if map=$(catalogue_plist "$label"); then
+            kind=${map%%$'\t'*}
+            pname=${map#*$'\t'}
+            if [[ "$kind" == daemon ]]; then
+                printf '    /System/Library/LaunchDaemons/%s.plist\n' "$pname"
+            else
+                printf '    /System/Library/LaunchAgents/%s.plist\n' "$pname"
+            fi
+        fi
+    done <<<"$labels"
+}
+
+plan_file_action() {   # src dest -> install|update|unchanged
+    if [[ -f "$2" ]]; then
+        if cmp -s "$1" "$2"; then printf 'unchanged'; else printf 'update'; fi
+    else
+        printf 'install'
+    fi
+}
+
+print_file_change() {   # action path [note]
+    printf '  %-10s %s' "$1" "$2"
+    [[ -n "${3:-}" ]] && printf ' (%s)' "$3"
+    printf '\n'
+}
+
+# --dry-run: show the plan a real run would follow, without changing anything.
+# Uses the same catalogue and live state as the real run, so it needs no root.
+do_install_dry_run() {
+    local status_args status_rows kind label title scopes
+    local present disabled action
+    local selected_count=0 shared_count=0
+    local present_ok=0 need=0 patched=0 pending=0 pause_until=0 pause_active=0 paused_block=0
+    local blocked=0 vol f dest manual_list want_plists="" all_plists="" uid u
+
+    resolve_scope 1
+    resolve_manual_plan
+    if [[ "$scope" == custom ]]; then
+        manual_list=" $(printf '%s\n' "$MANUAL_JOBS" | tr '\n' ' ') "
+    fi
+
+    if [[ -r "$PAUSE_FILE" ]]; then
+        pause_until=$(tr -dc '0-9' < "$PAUSE_FILE" 2>/dev/null || true)
+        if [[ -n "$pause_until" && "$(date +%s)" -lt "$pause_until" ]]; then pause_active=1; fi
+    fi
+    grep -q '^pending=1' "$STATE_FILE" 2>/dev/null && pending=1
+
+    status_args=(--status --scope=all)
+    if [[ "$mode" == user ]]; then
+        status_args+=(--user="$target_uid")
+    else
+        status_args+=(--global)
+    fi
+    if ! status_rows=$(bash "$SRC_DIR/lib/disable-screentime.sh" "${status_args[@]}" 2>/dev/null) \
+       || [[ -z "$status_rows" ]]; then
+        red "  [fail] could not read the service plan from $SRC_DIR/lib/disable-screentime.sh"
+        exit 1
+    fi
+
+    while IFS=$'\t' read -r kind label title _ _ scopes _ _ present disabled _; do
+        [[ -n "$label" ]] || continue
+        if [[ "$scope" == custom ]]; then
+            case "$manual_list" in *" $label "*) ;; *) continue ;; esac
+        else
+            case " $scopes " in *" $scope "*) ;; *) continue ;; esac
+        fi
+        selected_count=$((selected_count + 1))
+        if [[ "$present" == 1 && ( "$mode" == global || "$kind" == agent ) ]]; then
+            present_ok=$((present_ok + 1))
+            if [[ "$mode" == global ]]; then all_plists="$all_plists$label"$'\n'; fi
+            if [[ "$disabled" != 1 ]]; then
+                need=1
+                if [[ "$mode" == global ]]; then want_plists="$want_plists$label"$'\n'; fi
+            fi
+        fi
+    done <<<"$status_rows"
+    if [[ "$selected_count" -eq 0 ]]; then
+        red "  [fail] no services found for scope '$scope'"
+        exit 1
+    fi
+    [[ "$present_ok" -gt 0 && "$need" -eq 0 ]] && patched=1
+    if [[ "$pause_active" -eq 1 ]]; then
+        if [[ "$mode" == user ]] || ! [[ "$patched" -eq 1 && "$pending" -eq 0 ]]; then
+            paused_block=1
+        fi
+    fi
+
+    blue "==> Dry run -- nothing will be changed"
+    echo
+    printf 'MSTR installer %s (commit %s)\n' "$VERSION" "$COMMIT"
+    printf '  macOS %s (%s)\n' "$os_version" "$(uname -m)"
+    printf '  scope: %s\n' "$(scope_label)"
+    printf '  mode: %s\n\n' "$(mode_label)"
+
+    printf 'Readiness\n'
+    if [[ "$os_major" -ge 11 ]]; then
+        green "  [ok] macOS version supported"
+    else
+        red "  [blocked] macOS $os_version is too old (needs 11 or later)"
+        blocked=$((blocked + 1))
+    fi
+    if [[ "$sip_ok" -eq 1 ]]; then
+        green "  [ok] SIP filesystem protections: disabled"
+    else
+        red "  [blocked] SIP filesystem protections are still on"
+        blocked=$((blocked + 1))
+    fi
+    if [[ "$mode" == user ]]; then
+        dim "  [ok] Authenticated Root and FileVault: not needed (no System volume write)"
+    else
+        if [[ "$arv_ok" -eq 1 ]]; then
+            green "  [ok] Authenticated Root: disabled"
+        else
+            red "  [blocked] Authenticated Root is still enabled"
+            blocked=$((blocked + 1))
+        fi
+        if [[ "$fv_off" -eq 1 ]]; then
+            green "  [ok] FileVault: off"
+        else
+            red "  [blocked] FileVault: on"
+            blocked=$((blocked + 1))
+        fi
+    fi
+    if [[ "$managed" -eq 1 && "$allow_managed" -eq 0 ]]; then
+        red "  [blocked] this Mac is enrolled with an MDM server (use --allow-managed to continue on purpose)"
+        blocked=$((blocked + 1))
+    elif [[ "$managed" -eq 1 ]]; then
+        dim "  [ok] managed Mac: allowed because --allow-managed was given"
+    else
+        green "  [ok] not managed by an MDM server"
+    fi
+    if [[ "${dry_guard_blocked:-0}" -eq 1 ]]; then
+        red "  [blocked] this Mac is already patched system-wide; per-account mode cannot undo that"
+        blocked=$((blocked + 1))
+    fi
+    if [[ "$scope" == signout ]] && family_minor >/dev/null 2>&1; then
+        red "  [blocked] Sign Out only cannot work on a child/teen account a parent manages"
+        blocked=$((blocked + 1))
+    fi
+    if [[ "$present_ok" -eq 0 ]]; then
+        red "  [blocked] no selected Screen Time jobs found in the running snapshot"
+        blocked=$((blocked + 1))
+    fi
+    if [[ "$paused_block" -eq 1 ]]; then
+        dim "  [paused] MSTR is paused until $(date -r "$pause_until" '+%Y-%m-%d %H:%M'); a real run leaves the services on"
+    fi
+    if [[ "$blocked" -gt 0 ]]; then
+        red "  Fix the blocked lines above before a real run."
+        dim "  The plan below shows what a real run would do after you fix them."
+    else
+        green "  All checks passed."
+    fi
+
+    printf '\nServices (%s in plan)\n' "$selected_count"
+    while IFS=$'\t' read -r kind label title _ _ scopes _ _ present disabled _; do
+        [[ -n "$label" ]] || continue
+        if [[ "$scope" == custom ]]; then
+            case "$manual_list" in *" $label "*) ;; *) continue ;; esac
+        else
+            case " $scopes " in *" $scope "*) ;; *) continue ;; esac
+        fi
+        if [[ "$present" != 1 ]]; then
+            action="not present"
+        elif [[ "$mode" == user && "$kind" == daemon ]]; then
+            action="shared, stays on"
+            shared_count=$((shared_count + 1))
+        elif [[ "$disabled" == 1 ]]; then
+            action="already off"
+        elif [[ "$paused_block" -eq 1 ]]; then
+            action="paused, stays on"
+        else
+            action="switch off"
+        fi
+        printf '  %-16s %-34s %s\n' "$action" "$label" "$title"
+    done <<<"$status_rows"
+    if [[ "$mode" == user && "$shared_count" -gt 0 ]]; then
+        printf '\n'
+        per_account_gap
+    fi
+
+    printf '\nFiles\n'
+    print_file_change "$(plan_file_action "$SRC_DIR/lib/disable-screentime.sh" "$SCRIPT_DEST")" "$SCRIPT_DEST"
+    if [[ "$mode" == user ]]; then
+        print_file_change "$(plan_file_action "$SRC_DIR/lib/disable-screentime-login.sh" "$LOGIN_SCRIPT_DEST")" "$LOGIN_SCRIPT_DEST"
+        print_file_change "$(plan_file_action "$SRC_DIR/lib/com.disable-screentime.user.plist" "$USER_AGENT_DEST")" "$USER_AGENT_DEST"
+        [[ -e "$DAEMON_DEST" ]] && print_file_change remove "$DAEMON_DEST"
+    else
+        print_file_change "$(plan_file_action "$SRC_DIR/lib/com.disable-screentime.plist" "$DAEMON_DEST")" "$DAEMON_DEST"
+        [[ -e "$USER_AGENT_DEST" ]] && print_file_change remove "$USER_AGENT_DEST"
+        [[ -e "$LOGIN_SCRIPT_DEST" ]] && print_file_change remove "$LOGIN_SCRIPT_DEST"
+    fi
+    print_file_change "$(plan_file_action "$SRC_DIR/lib/mstr-tui.sh" "$TUI_DEST")" "$TUI_DEST"
+    print_file_change "$(plan_file_action "$SRC_DIR/bin/mstr" "$MSTR_BIN")" "$MSTR_BIN"
+    print_file_change "$(plan_file_action "$SRC_DIR/lib/mstr-ios.sh" "$IOS_DEST")" "$IOS_DEST"
+    for f in "$SRC_DIR/patches"/*.patch; do
+        [[ -f "$f" ]] || continue
+        dest="$PATCHES_DEST/$(basename "$f")"
+        print_file_change "$(plan_file_action "$f" "$dest")" "$dest"
+    done
+    for f in "$PATCHES_DEST"/*.patch; do
+        [[ -f "$f" ]] || continue
+        [[ -f "$SRC_DIR/patches/$(basename "$f")" ]] || print_file_change remove "$f"
+    done
+    if [[ -r "$SCOPE_FILE" ]] && [[ "$(tr -d '[:space:]' < "$SCOPE_FILE" 2>/dev/null)" == "$scope" ]]; then
+        print_file_change unchanged "$SCOPE_FILE"
+    else
+        print_file_change write "$SCOPE_FILE"
+    fi
+    if [[ "$scope" == custom ]]; then
+        if printf '%s\n' "$MANUAL_JOBS" | cmp -s - "$JOBS_FILE"; then
+            print_file_change unchanged "$JOBS_FILE"
+        else
+            print_file_change write "$JOBS_FILE"
+        fi
+    fi
+    if [[ "$(cat "$MODE_FILE" 2>/dev/null)" == "$mode" ]]; then
+        print_file_change unchanged "$MODE_FILE"
+    else
+        print_file_change write "$MODE_FILE"
+    fi
+    if [[ "$mode" == user ]]; then
+        if [[ "$(cat "$UID_FILE" 2>/dev/null)" == "$target_uid" ]]; then
+            print_file_change unchanged "$UID_FILE"
+        else
+            print_file_change write "$UID_FILE"
+        fi
+    elif [[ -e "$UID_FILE" ]]; then
+        print_file_change remove "$UID_FILE"
+    fi
+    if [[ "$present_ok" -eq 0 ]]; then
+        printf '  %-10s %s\n' "none" "$ORIG_FILE and $STATE_FILE (a real run would stop before patching)"
+    elif [[ "$paused_block" -eq 0 ]]; then
+        if [[ "$mode" == global && ( "$need" -eq 1 || "$pending" -eq 1 ) ]]; then
+            print_file_change write "$ORIG_FILE" "original Disabled values, if not recorded"
+        fi
+        if [[ "$mode" == user ]]; then
+            print_file_change write "$STATE_FILE" "pending=0"
+        elif [[ "$patched" -eq 1 && "$pending" -eq 0 ]]; then
+            print_file_change write "$STATE_FILE" "pending=0"
+        elif [[ "$need" -eq 1 ]]; then
+            print_file_change write "$STATE_FILE" "pending=1"
+        else
+            print_file_change write "$STATE_FILE" "pending=0 or 1 after the volume check"
+        fi
+    else
+        printf '  %-10s %s\n' "none" "$ORIG_FILE and $STATE_FILE (paused; a real run leaves them unchanged)"
+    fi
+    if [[ "$mode" == global && "$present_ok" -gt 0 && "$paused_block" -eq 0 \
+          && ( "$need" -eq 1 || "$pending" -eq 1 ) ]]; then
+        print_file_change rotate "/var/log/disable-screentime.log" "only if over 256 KiB"
+    fi
+
+    printf '\nlaunchd\n'
+    if [[ "$mode" == user ]]; then
+        printf '  %-10s system/%s (if loaded)\n' "bootout" "$DAEMON_LABEL"
+        printf '  %-10s gui/%s/%s\n' "enable" "$target_uid" "$USER_AGENT_LABEL"
+        printf '  %-10s gui/%s %s\n' "bootstrap" "$target_uid" "$USER_AGENT_DEST"
+    else
+        if [[ "$old_mode" == user && -n "$old_uid" ]]; then
+            printf '  %-10s gui/%s per-account overrides for scope everything (previous install)\n' \
+                "re-enable" "$old_uid"
+        fi
+        printf '  %-10s system/%s\n' "enable" "$DAEMON_LABEL"
+        printf '  %-10s system/%s (if loaded)\n' "bootout" "$DAEMON_LABEL"
+        printf '  %-10s system %s\n' "bootstrap" "$DAEMON_DEST"
+        for u in $real_user_list; do
+            uid=$(uid_for "$u")
+            printf '  %-10s gui/%s/%s (if loaded)\n' "bootout" "$uid" "$USER_AGENT_LABEL"
+        done
+    fi
+
+    printf '\nBoot snapshot\n'
+    if [[ "$mode" == user ]]; then
+        printf '  none: per-account mode writes no System volume files and seals no snapshot.\n'
+    elif [[ "$present_ok" -eq 0 ]]; then
+        printf '  none: a real run would stop because there are no selected jobs.\n'
+    elif [[ "$paused_block" -eq 1 ]]; then
+        printf '  none while paused: a real run leaves the services on until %s.\n' \
+            "$(date -r "$pause_until" '+%Y-%m-%d %H:%M')"
+    elif [[ "$patched" -eq 1 && "$pending" -eq 0 ]]; then
+        printf '  none: the running snapshot already has the patch.\n'
+    elif [[ "$patched" -eq 1 && "$pending" -eq 1 ]]; then
+        printf '  check the System volume; if it already matches, clear the pending reboot.\n'
+        printf '  If not, patch it and seal a new boot snapshot.\n'
+        if [[ -n "$all_plists" ]]; then
+            printf '  System volume files to check:\n'
+            print_system_plists "$all_plists"
+        fi
+    elif [[ "$pending" -eq 1 ]]; then
+        printf '  check the System volume; a sealed snapshot is already waiting for a reboot.\n'
+        printf '  If the volume matches, no new snapshot is needed; if not, patch it and seal one.\n'
+        if [[ -n "$all_plists" ]]; then
+            printf '  System volume files to check:\n'
+            print_system_plists "$all_plists"
+        fi
+    else
+        if [[ -n "$want_plists" ]]; then
+            printf '  System volume files to set Disabled=true:\n'
+            print_system_plists "$want_plists"
+        fi
+        vol=$(bash "$SRC_DIR/lib/disable-screentime.sh" --print-volume 2>/dev/null || true)
+        if [[ -n "$vol" ]]; then
+            printf '  mount the System volume (%s) read-write, patch these files, then seal a new boot snapshot.\n' "$vol"
+        else
+            printf '  mount the booted System volume read-write, patch these files, then seal a new boot snapshot.\n'
+        fi
+    fi
+
+    printf '\nReboot\n'
+    if [[ "$mode" == user ]]; then
+        printf '  none: per-account mode needs no reboot.\n'
+    elif [[ "$present_ok" -eq 0 ]]; then
+        printf '  none: the real run would stop before patching.\n'
+    elif [[ "$paused_block" -eq 1 ]]; then
+        printf '  none while paused: a real run stops before patching.\n'
+    elif [[ "$patched" -eq 1 && "$pending" -eq 0 ]]; then
+        printf '  none: the running snapshot is already patched.\n'
+    elif [[ "$patched" -eq 1 && "$pending" -eq 1 ]]; then
+        printf '  one reboot is already pending. A real run checks the System volume:\n'
+        printf '  it clears the pending reboot if the volume matches, or seals one more snapshot.\n'
+    elif [[ "$setup_session" -eq 1 ]]; then
+        printf '  Setup Assistant: one automatic reboot after sealing the new snapshot.\n'
+    else
+        printf '  one reboot required after sealing the new snapshot. The installer will not reboot for you.\n'
+    fi
+    echo
+    dim "Nothing was changed. Drop --dry-run to do it."
 }
 
 if [[ "$debug" -eq 1 ]]; then
@@ -565,44 +969,6 @@ if [[ "$ios_profile" -eq 1 ]]; then
         bash "$SRC_DIR/lib/mstr-ios.sh"
     fi
     exit $?
-fi
-
-# ---------------------------------------------------------------------------
-# Self-update: pull the newest commit, then restart on it.
-# Best effort only -- a failure here never stops an install. --check and
-# --version stay offline and never touch the working tree.
-# ---------------------------------------------------------------------------
-pull_once() {
-    GIT_TERMINAL_PROMPT=0 git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" pull --ff-only --quiet </dev/null
-}
-
-if [[ "$check_only" -eq 0 && "$pull" -eq 1 && -d "$SRC_DIR/.git" ]]; then
-    owner="$(stat -f '%Su' "$SRC_DIR" 2>/dev/null || echo root)"
-    group="$(stat -f '%Sg' "$SRC_DIR" 2>/dev/null || echo wheel)"
-    pulled=0
-    dim "  [..] checking for updates"
-    if pull_once >/dev/null 2>&1; then
-        pulled=1
-    elif [[ "$owner" != "root" ]] && command -v sudo >/dev/null 2>&1; then
-        # root cannot read the user's login keychain; the clone's owner can.
-        if GIT_TERMINAL_PROMPT=0 sudo -n -u "$owner" -H git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" \
-             pull --ff-only --quiet </dev/null >/dev/null 2>&1; then
-            pulled=1
-        fi
-    fi
-    if [[ "$pulled" -eq 1 ]]; then
-        if [[ "$owner" != "root" ]]; then
-            chown -R "$owner:$group" "$SRC_DIR" 2>/dev/null || true
-        fi
-        after="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-        if [[ "$after" != "$COMMIT" ]]; then
-            green "  [ok] updated $COMMIT -> $after, restarting on the new version"
-            exec /bin/bash "$0" "$@"
-        fi
-        dim "  [ok] already up to date (commit $COMMIT)"
-    else
-        dim "  [..] update check failed; continuing with commit $COMMIT"
-    fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -696,10 +1062,15 @@ old_uid=""
 # Switching from the sealed patch to per-account cannot be done by this run:
 # the volume patch already affects every account until it is undone. It runs
 # before and after choose_mode: the default can be system-wide and the prompt
-# can then switch to per-account.
+# can then switch to per-account. A dry run reports it as a blocker instead.
+dry_guard_blocked=0
 system_wide_guard() {
     if [[ "$mode" == user ]] \
        && bash "$SRC_DIR/lib/disable-screentime.sh" --global --check --scope="$scope" >/dev/null 2>&1; then
+        if [[ "$dry_run" -eq 1 ]]; then
+            dry_guard_blocked=1
+            return 0
+        fi
         red "  [fail] this Mac is already patched system-wide, so other accounts are affected"
         dim "         Per-account mode cannot undo that. Run: sudo bash uninstall.sh"
         dim "         reboot, then run this installer again."
@@ -786,6 +1157,10 @@ if [[ "$check_only" -eq 1 ]]; then
         green "  [ok] not managed by an MDM server"
     fi
     multiuser_notice || true
+    if [[ "$mode" == user ]]; then
+        echo
+        per_account_gap
+    fi
 
     # Ask this clone's patch script; it reads the live system and changes nothing.
     if [[ "$mode" == user ]]; then
@@ -876,6 +1251,18 @@ if [[ "$check_only" -eq 1 ]]; then
         echo "(exit 1)"
     fi
     exit "$result"
+fi
+
+# ---------------------------------------------------------------------------
+# --dry-run: read-only preview, no root needed
+# ---------------------------------------------------------------------------
+if [[ "$dry_run" -eq 1 ]]; then
+    if [[ "$ask_mode" -eq 1 && -z "$mode_request" && -t 0 ]]; then
+        choose_mode
+        system_wide_guard
+    fi
+    do_install_dry_run
+    exit 0
 fi
 
 # ---------------------------------------------------------------------------
@@ -1003,26 +1390,10 @@ multiuser_notice || true
 
 # Ask before anything is installed or patched.
 resolve_scope 1
-
-# Manual: the picker, --jobs=..., or the selection already saved on this Mac.
-if [[ "$scope" == custom ]]; then
-    if [[ -z "$MANUAL_JOBS" && "$check_only" -eq 0 && -t 0 ]]; then
-        manual_choose
-    fi
-    if [[ -z "$MANUAL_JOBS" && -r "$JOBS_FILE" ]]; then
-        MANUAL_JOBS=$(sed '/^$/d' "$JOBS_FILE")
-    fi
-    if [[ -z "$MANUAL_JOBS" ]]; then
-        red "  [fail] manual mode needs a terminal, or --jobs=label,label (see --list)"
-        exit 1
-    fi
-    while read -r label; do
-        [[ -n "$label" ]] || continue
-        if ! patch_rows | cut -f2 | grep -qx "$label"; then
-            red "  [fail] unknown service: $label (see --list)"
-            exit 1
-        fi
-    done <<<"$MANUAL_JOBS"
+resolve_manual_plan
+if [[ "$mode" == user ]]; then
+    echo
+    per_account_gap
 fi
 
 # Sign Out is Apple's call for a child/teen account: turning off Family Circle
@@ -1184,7 +1555,7 @@ debug "--check says patched=$patched"
 # Forward the debug flag so the plist writes, mount and bless are traced too.
 patch_flag=""
 [[ "$debug" -eq 1 ]] && patch_flag="--debug"
-if ! bash "$SCRIPT_DEST" $patch_flag "${patch_args[@]}" --scope="$scope"; then
+if ! MSTR_NO_GAP=1 bash "$SCRIPT_DEST" $patch_flag "${patch_args[@]}" --scope="$scope"; then
     red "  [fail] patching failed -- see the messages above"
     exit 1
 fi
@@ -1251,6 +1622,9 @@ if [[ -n "$unknown_jobs" ]]; then
     echo
 fi
 if [[ "$mode" == user ]]; then
+    echo
+    per_account_gap
+    echo
     dim "From any terminal: mstr (the app), mstr --log, sudo mstr pause 2h"
     dim "Keep SIP disabled: launchd keeps the per-account overrides only with SIP"
     dim "off, and macOS updates clear them until the next login re-applies them."

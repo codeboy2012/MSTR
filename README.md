@@ -8,7 +8,9 @@ One command, one question, one reboot. Built for macOS 15 (Sequoia), 26 (Tahoe)
 and 27 (Golden Gate). macOS 27 runs on Apple Silicon only; macOS 26 was the last
 release for Intel Macs. Tested on macOS 26 (Intel) and on macOS 27 (Apple
 Silicon M5). On a Mac with more than one account it switches Screen Time off
-only for the account that runs it, with no reboot. MSTR changes this Mac only:
+only for the account that runs it, with no reboot; legacy limits enforced by the
+shared Family Controls daemon can still apply (see [Managed Macs, and other
+accounts](#managed-macs-and-other-accounts)). MSTR changes this Mac only:
 other devices and iCloud stay as they are. For an iPhone or iPad it writes the
 profile that switches Screen Time off there — on a **supervised** device only;
 see [iPhone and iPad](#iphone-and-ipad).
@@ -58,7 +60,12 @@ supported by MSTR.
 | **The Family pane in Settings** | Can't be used from this Mac |
 | **"Ask to Buy"** | Permission requests stop working: something that needs a parent's yes — even a free app on a child account — fails instead of asking. It is *not* approved silently |
 | **App Store → Purchased → Family** | The family purchase list may be empty or go stale (your own purchases are fine) |
-| **Managed settings / MDM restrictions** | Not enforced (a personal Mac has none) |
+| **Managed settings / MDM restrictions** | Not enforced in system-wide mode (a personal Mac has none). In per-account mode, legacy Family Controls limits can still apply |
+
+**Per-account gap:** the shared `com.apple.familycontrols` daemon stays on, so
+legacy Family Controls limits (web content filters, app allow/deny lists, time
+allowances and curfews) can still apply. See [Managed Macs, and other
+accounts](#managed-macs-and-other-accounts).
 
 ### You keep everything else
 
@@ -132,25 +139,25 @@ Or, in one line:
 curl -L github.com/codeboy2012/MSTR/raw/main/i | sudo bash
 ```
 
-It downloads one fixed release tarball (tag `v1.10.0`), checks its SHA-256,
+It downloads one fixed release tarball (tag `v1.11.0`), checks its SHA-256,
 unpacks it to a temp dir, runs the checks, asks system-wide or this account
 only, asks the same questions, applies the patch, reboots for you only in Setup
 Assistant, and removes the temp dir when it is done. The output is kept in
 `/tmp/mstr-install.log` for Console.
 
 No network, or a download failure? On another Mac download
-`https://github.com/codeboy2012/MSTR/archive/refs/tags/v1.10.0.tar.gz` and copy
+`https://github.com/codeboy2012/MSTR/archive/refs/tags/v1.11.0.tar.gz` and copy
 it, plus this `i` file, over on a USB stick. Then run:
 
 ```bash
-sudo bash /Volumes/USB/i /Volumes/USB/v1.10.0.tar.gz
+sudo bash /Volumes/USB/i /Volumes/USB/v1.11.0.tar.gz
 ```
 
-In Setup Assistant (root shell): `bash /Volumes/USB/i /Volumes/USB/v1.10.0.tar.gz`.
+In Setup Assistant (root shell): `bash /Volumes/USB/i /Volumes/USB/v1.11.0.tar.gz`.
 
-The installer pulls the newest commit before doing anything, checks the
-prerequisites, asks what to switch off, shows one warning you must answer with
-`yes`, installs the patch script and the boot daemon (or, with several accounts, the
+The installer uses the clone as it is: it does not pull `main` or run new code
+as root. It checks the prerequisites, asks what to switch off, shows one
+warning you must answer with `yes`, installs the patch script and the boot daemon (or, with several accounts, the
 per-account login agent), applies the patch and tells you whether a reboot is
 needed. It never reboots your Mac on its own, with one exception: in Setup
 Assistant it reboots once to boot the sealed patch (see [A new
@@ -163,6 +170,7 @@ that account at each login instead.
 
 ```bash
 sudo bash install.sh --check              # read-only report, no changes, no root
+bash install.sh --dry-run                 # preview services, files, snapshot and reboot; no root
 sudo bash install.sh --scope=everything   # answer without being asked
 sudo bash install.sh --list               # every service MSTR can touch
 sudo bash install.sh --ui                 # open the terminal app and apply
@@ -174,7 +182,81 @@ bash install.sh --ios                     # iPhone/iPad profile, no root, no reb
 sudo bash install.sh --version
 ```
 
+`--dry-run` needs no root and changes nothing. It never updates the clone and
+skips the `yes` prompt, shows readiness blockers and any active pause, and lists
+every service, file, boot snapshot and reboot step. `mstr apply --dry-run`
+does the same for applying a scope or a manual pick.
+
 Exit codes: `0` applied, `1` still to do, `2` blocked by a prerequisite.
+
+---
+
+## Update
+
+Run one command in the clone, as your normal account (not with `sudo`). For an
+unsigned release, pass the SHA-256 from the release notes:
+
+```bash
+bash update.sh --tag=vX.Y.Z --sha256=<hash from release notes>
+```
+
+A signed tag with a trusted key needs no hash: `bash update.sh`.
+
+`update.sh` fetches the release tags and selects the newest `vX.Y.Z` tag (or
+`--tag=`). Before the clone moves or root runs anything, it verifies one of
+these:
+
+- a signed tag, using a key you trust: your GPG keyring, your Git
+  `gpg.ssh.allowedSignersFile`, `--signers=FILE`, or
+  `~/.config/mstr/release-signers` (a key file inside the clone is not used
+  automatically); or
+- the release tarball SHA-256, against the hash you pass with `--sha256=HEX`
+  (from the release notes). The unpacked tree must also match the tag commit
+  tree.
+
+After the check passes, `update.sh` fast-forwards the clean clone to that
+release and runs `sudo bash install.sh --no-pull` (or `uninstall.sh` with
+`--uninstall`). It never pulls `main`. It refuses a clone that is ahead of the
+newest release or has local changes, including untracked files. `install.sh` and
+`uninstall.sh` never pull or update themselves.
+
+The one-line `i` installer pins the release tag and its SHA-256. `update.sh`
+takes the hash with `--sha256=HEX` instead of keeping its own pin. Use
+`bash update.sh --check` to verify without changing anything,
+`bash update.sh --no-run` to update only the clone, and
+`bash update.sh -- --scope=all` to pass options to the installer.
+
+Installed with the one-line `i`? There is no clone on the Mac. Clone the repo,
+check out the release tag you want, then run `bash update.sh --sha256=<hash>` in
+that clone (or `bash update.sh` if the tag is signed with a key you trust); it
+verifies the tag or checksum before the installer runs as root.
+
+---
+
+## Release
+
+A release is ready when all of these agree: `VERSION` in `install.sh`, the top
+release heading in `CHANGELOG.md`, the git tag `vX.Y.Z`, `i`'s pinned tag and
+SHA-256, and the release tarball. `tests/release_check.sh` checks them and exits
+non-zero if any disagree. To publish a release:
+
+1. Move the `Unreleased` entries in `CHANGELOG.md` under
+   `## vX.Y.Z — YYYY-MM-DD`, set `VERSION` in `install.sh`, set `i`'s `tag` to
+   `vX.Y.Z`, and leave `i`'s `sha` empty until the tag exists. Commit the prep
+   and run `bash tests/run.sh`.
+2. Create an annotated git tag `vX.Y.Z` on that commit and push the commit and
+   tag.
+3. Download
+   `https://github.com/codeboy2012/MSTR/archive/refs/tags/vX.Y.Z.tar.gz` and
+   run `shasum -a 256` on it. Put that hash in `i`'s `sha`, commit, and push
+   that pin. Add the same SHA-256 to the release notes so users can pass it to
+   `update.sh --sha256=HEX` (a signed tag with a trusted key needs no hash).
+4. Run `bash tests/release_check.sh` (or the manual `release-check` GitHub
+   workflow) and confirm it passes.
+
+`i` refuses a network install between step 2 and step 3 because its SHA-256 is
+empty. Pass `--tarball=FILE` to `tests/release_check.sh` to check a local copy
+of the archive instead of downloading it.
 
 ---
 
@@ -231,8 +313,8 @@ this Mac.
    the normal installer, applies it, and reboots the Mac for you. If it stops,
    open Console (**Control + Option + Command + C**) and read
    `/tmp/mstr-install.log`. If Setup Assistant has no network, use the USB
-   route under [Install](#install): copy the `v1.10.0.tar.gz` file and `i` from
-   another Mac, then run `bash /Volumes/USB/i /Volumes/USB/v1.10.0.tar.gz`.
+   route under [Install](#install): copy the `v1.11.0.tar.gz` file and `i` from
+   another Mac, then run `bash /Volumes/USB/i /Volumes/USB/v1.11.0.tar.gz`.
 4. After the reboot, finish Setup Assistant. Skip the Apple Account when it
    asks, and create the computer account as a local account. Then sign in to
    your Apple Account in System Settings.
@@ -280,8 +362,8 @@ Two things to know on a new Mac:
 - **Install before you add a second account.** With one local account, or none
   yet as in Option 1, MSTR installs the sealed system-wide patch, which is
   what you want here. With two or more accounts the installer uses per-account
-  mode, where the two shared daemons stay running. Install first, or pass
-  `--global`.
+  mode, where the shared daemons stay running and legacy limits can still
+  apply. Install first, or pass `--global`.
 - **The cloud is not patched.** After sign-in, the family organizer can still
   change Screen Time for the Apple Account from their own device. MSTR stops
   this Mac from enforcing it — see [Sign Out and the cloud](#sign-out-and-the-cloud).
@@ -302,6 +384,13 @@ Two things to know on a new Mac:
 With several accounts, per-account mode acts on the per-session services in that
 choice; the shared system daemons in it stay running, because they cannot be
 per-account.
+
+Option 3 (**Screen Time only**) leaves Family Controls on, including the shared
+`com.apple.familycontrols` daemon. In per-account mode that daemon stays running
+in every choice and can still enforce legacy Family Controls limits, including
+Screen Time Content & Privacy settings that macOS stores as legacy managed
+preferences. `mstr status` marks the daemon `(not in this scope)` when option 3
+is selected.
 
 Whichever you pick, the same sentence is shown in bold and underlined, and
 nothing is installed until you type `yes`. Anything else cancels with nothing
@@ -436,12 +525,14 @@ file keep working if the clone is moved or deleted:
 | `mstr` | open the terminal app |
 | `sudo mstr apply` | apply the saved choice now |
 | `sudo mstr apply --jobs=a,b` | apply exactly those services |
+| `mstr apply --dry-run` | preview services, files, boot snapshot and reboot; no root, no changes |
 | `sudo mstr pause 2h` | re-enable everything for 2h, then re-apply itself |
 | `mstr pause 2h --dry-run` | show what that would do, change nothing |
 | `sudo mstr resume` | end a pause early |
 | `mstr ios` | write the iPhone/iPad profile to `~/Desktop` |
-| `mstr status` | one screen: mode, scope, patch state, reboot owed, pause, and unknown Screen Time jobs |
-| `mstr --log` | daemon log tail, last exit code, pending reboot, active pause (per-account: points at the unified log) |
+| `mstr status` | one screen: mode, scope, per-account gap, patch state, reboot owed, pause, and unknown Screen Time jobs |
+| `mstr diagnose` | report for sharing: macOS version and build, Mac model, security state, mode, scope, unknown jobs and recent log lines, with personal data hidden |
+| `mstr --log` | daemon log tail, last exit code, pending reboot, active pause (per-account: unified log tail) |
 | `mstr --list-jobs` | the catalogue, with scopes |
 
 **Pause** is the deliberate version of what people used to run `uninstall.sh`
@@ -464,6 +555,13 @@ update adds or renames a Screen Time job, the boot daemon writes a
 `mstr status` lists those jobs under `audit`. `--audit` (used by the installer
 and the daemon) finds them by looking for the catalogue's binaries under a
 label MSTR does not know.
+
+`mstr diagnose` needs no root and prints a report to put in a bug report. It
+shows the macOS version and build, Mac model, SIP, Authenticated Root, FileVault,
+mode, scope, unknown Screen Time jobs and recent log lines (the boot daemon log,
+or the unified log in per-account mode). It hides account names, home paths,
+the Mac's name and the per-account uid before printing. Read the report once
+more before you share it.
 
 ---
 
@@ -589,7 +687,26 @@ and system accounts are never counted as users.
 Per-account mode cannot reach the two shared system daemons
 (`com.apple.familycontrols`, `com.apple.remotemanagementd`): they live in the
 system domain, so switching them off would affect every account. They stay
-running, which also means enforcement that goes through them may survive.
+running:
+
+- **`com.apple.familycontrols` (`parentalcontrolsd`)** can still enforce legacy
+  Parental Controls and Family Controls limits for this account: web content
+  filters, app allow/deny lists, daily time allowances and curfews, and App
+  Store/media restrictions. This includes restrictions that macOS stores in
+  `/Library/Managed Preferences/<user>/com.apple.familycontrols.*` (for example,
+  Content & Privacy web-filter settings). Other legacy Parental Controls rules
+  can also remain. The daemon can enforce them even when the per-user Family
+  Controls agents are off. There is no per-account way to stop this daemon: it
+  stays on for all accounts or none.
+- **`com.apple.remotemanagementd`** still syncs and stores Remote Management
+  declarations at the system level. In the standard choices, per-account mode
+  also disables its user half, `com.apple.RemoteManagementAgent`, so user-scope
+  declarations (including Screen Time policy declarations) are not applied for
+  this account. If a manual pick selects the daemon but not the user agent,
+  user-scope declarations can still apply.
+
+`install.sh --check`, `--dry-run`, the install summary, `mstr status` and
+`mstr apply --dry-run` print this gap for the chosen scope and manual pick.
 
 `--global` and `--per-user` choose the mode explicitly. `--user=<uid>` targets
 another real account in per-account mode (`dscl . -list /Users UniqueID` prints
@@ -620,7 +737,13 @@ this Mac. `tests/setup.sh` runs a copy of `install.sh` as Setup Assistant would:
 no real account, `_mbsetupuser` on the console or `Setup Assistant.app`
 running, a stubbed reboot command, and the check that only Setup Assistant
 reboots. `tests/ask_mode.py` and `tests/i_flow.py` drive `--ask-mode` and the
-one-line installer through a pty. `tests/shellcheck.sh` runs ShellCheck when it
+one-line installer through a pty. `tests/dry_run.sh` checks both previews and
+the per-account gap output. `tests/update_sandbox.sh` drives `update.sh`
+against a local upstream repo with unsigned, signed, bad-checksum and
+mismatched-tree releases. `tests/release_check.sh` checks that `VERSION`, the
+changelog release heading, the git tag, `i`'s pin and the release tarball
+agree; `tests/release_sandbox.sh` tests that check against passing and
+mismatched fixtures. `tests/shellcheck.sh` runs ShellCheck when it
 is installed and reports SKIP when it is not.
 
 `.github/workflows/tests.yml` runs `bash -n`, ShellCheck and `tests/run.sh`
@@ -728,8 +851,11 @@ macOS) to get a clean System volume back.
   guessed at.
 - **In system-wide mode every local account is affected.** The sealed patch is
   not per-account. With two or more real accounts the installer uses per-account
-  mode instead, which leaves the others alone but cannot switch off the two
-  shared daemons.
+  mode instead. That leaves the other accounts alone, but it cannot switch off
+  the shared daemons: `com.apple.familycontrols` can still enforce legacy Family
+  Controls limits (web content filters, app allow/deny lists, time allowances
+  and curfews), and `com.apple.remotemanagementd` still syncs and stores
+  declarations. See [Managed Macs, and other accounts](#managed-macs-and-other-accounts).
 - **This is not an App Store app and is not notarised.** It is a shell script
   you can read, running as root, changing system files. Read it first.
 
@@ -759,8 +885,9 @@ jobs from starting, and macOS only allows that with SIP off.
   launchd starts the job again within seconds: the Screen Time jobs are started
   on demand through Mach services, so any app or part of macOS that asks for
   one brings it back. Killing them in your login session also leaves the shared
-  system daemons that enforce limits (`com.apple.familycontrols` and
-  `com.apple.remotemanagementd`) running.
+  system daemons running: `com.apple.familycontrols` can still enforce legacy
+  Family Controls limits, and `com.apple.remotemanagementd` still syncs and
+  stores declarations (see [Managed Macs, and other accounts](#managed-macs-and-other-accounts)).
 
 A configuration profile cannot do it either: `allowEnablingRestrictions`, the
 Apple profile key that turns Screen Time off on a supervised iPhone and iPad,
@@ -798,8 +925,9 @@ with Authenticated Root, FileVault and a reboot not needed for the patch.
 
 ```
 install.sh                     installer: choices, patch records, daemon, --ui app
-i                              one-line installer (curl -L .../i | bash or sudo bash)
+update.sh                      verified update: signed tag or SHA-256, then install
 uninstall.sh                   the same in reverse
+i                              one-line installer (curl -L .../i | bash or sudo bash)
 lib/disable-screentime.sh      the patch itself; reads patches/ and applies a scope
 lib/com.disable-screentime.plist  the boot daemon (system-wide mode)
 lib/disable-screentime-login.sh  per-account login helper (chosen account only)
@@ -807,7 +935,7 @@ lib/com.disable-screentime.user.plist  the per-account login agent
 patches/NN-<label>.patch       one file per launchd job: ids, scopes, descriptions
 lib/mstr-tui.sh                the terminal app (`install.sh --ui`, installed as mstr)
 lib/mstr-ios.sh                the iPhone/iPad profile generator (`mstr ios`)
-bin/mstr                       the installed command: app, apply, pause/resume, ios, --log
+bin/mstr                       the installed command: app, apply, pause/resume, ios, diagnose, --log
 tests/run.sh                   the regression suite (no root)
 tests/pause_resume.sh          the pause/resume path in a fake-root sandbox
 tests/patch_sandbox.sh         the patch itself against a simulated Mac
@@ -815,6 +943,9 @@ tests/setup.sh                 the Setup Assistant path in a sandbox (fake reboo
 tests/tui_keys.py              pty driver for the terminal-app checks
 tests/ask_mode.py              pty driver for install.sh --ask-mode
 tests/i_flow.py                pty driver for the one-line installer i
+tests/update_sandbox.sh        verified updater against a local upstream repo
+tests/release_check.sh         release version/tag/i/tarball consistency gate
+tests/release_sandbox.sh       tests for release_check.sh against fixtures
 tests/shellcheck.sh            ShellCheck, skipped when not installed
 .github/workflows/tests.yml    CI: bash -n, ShellCheck and tests/run.sh on macOS
 docs/tui.svg                   picture of the terminal app shown in this README

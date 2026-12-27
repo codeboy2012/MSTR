@@ -15,9 +15,10 @@
 # Root disabled -- --create-snapshot needs both off.
 #
 # Usage: disable-screentime.sh [--check] [--enable] [--debug] [--list] [--status]
-#                            [--restore-plan] [--audit] [--print-volume]
+#                            [--restore-plan] [--audit] [--print-volume] [--gap]
 #                            [--user=<uid>|--global]
 #                            [--scope=all|screentime|family|signout|everything|custom]
+#                            [--jobs=label,label]
 #   --scope   what to act on. all = Screen Time + Family Controls (default),
 #             screentime = Screen Time jobs only, family = Family Controls only,
 #             signout = only the family-membership daemon, to unblock the Apple
@@ -29,6 +30,10 @@
 #             Read-only; no root needed.
 #   --status  print one tab-separated row per service with this Mac's state
 #             (used by the terminal app). Read-only; no root needed.
+#   --gap     print the limits that can still apply in per-account mode because
+#             the selected shared system daemons stay running. Read-only; used
+#             by install.sh and mstr status. --jobs=label,label overrides the
+#             saved manual pick for --scope=custom.
 #   --enable  the reverse: delete Disabled so the jobs start again. Used by
 #             uninstall.sh; --check then means "already enabled". A job that
 #             was already Disabled before MSTR first ran is left alone, from
@@ -46,7 +51,8 @@
 #   --user=<uid>  act only on that account, through launchd's per-user override
 #             list (gui/<uid>): no System volume write, no snapshot, no reboot.
 #             The two shared system daemons cannot be per-account and stay
-#             running. Without --user or --global the saved .mode is used.
+#             running; the gap and the limits that can still apply are printed.
+#             Without --user or --global the saved .mode is used.
 #   --global  force the system-wide sealed patch.
 #
 # State kept in /Library/Preferences (MSTR_PREFS moves it, tests use a tmpdir):
@@ -109,6 +115,8 @@ status=0
 restore_plan=0
 audit=0
 print_volume=0
+gap=0
+cli_jobs=""
 user_uid=""
 force_global=0
 scope=""
@@ -122,11 +130,13 @@ for arg in "$@"; do
         --restore-plan) restore_plan=1 ;;
         --audit) audit=1 ;;
         --print-volume) print_volume=1 ;;
+        --gap) gap=1 ;;
+        --jobs=*) cli_jobs=${arg#--jobs=} ;;
         --user=*) user_uid=${arg#--user=} ;;
         --global) force_global=1 ;;
         --scope=*) scope=${arg#--scope=} ;;
         *)
-            say "error: unknown option '$arg' (use --check, --enable, --debug, --list, --status, --restore-plan, --audit, --print-volume, --global, --user=<uid>, --scope=...)" >&2
+            say "error: unknown option '$arg' (use --check, --enable, --debug, --list, --status, --gap, --restore-plan, --audit, --print-volume, --global, --user=<uid>, --scope=..., --jobs=...)" >&2
             exit 1
             ;;
     esac
@@ -205,11 +215,15 @@ job_pairs() {
     local f want=""
     [[ ${#PATCH_FILES[@]} -gt 0 ]] || no_patches
     if [[ "$1" == custom ]]; then
-        [[ -r "$JOBS_FILE" ]] || {
-            say "error: no manual selection saved in $JOBS_FILE" >&2
-            exit 1
-        }
-        want=" $(tr -d '[:blank:]' < "$JOBS_FILE" | sed '/^$/d' | tr '\n' ' ') "
+        if [[ -n "${cli_jobs:-}" ]]; then
+            want=" $(printf '%s' "$cli_jobs" | tr ',' '\n' | sed '/^$/d' | tr '\n' ' ') "
+        else
+            [[ -r "$JOBS_FILE" ]] || {
+                say "error: no manual selection saved in $JOBS_FILE" >&2
+                exit 1
+            }
+            want=" $(tr -d '[:blank:]' < "$JOBS_FILE" | sed '/^$/d' | tr '\n' ' ') "
+        fi
     fi
     for f in "${PATCH_FILES[@]}"; do
         load_patch "$f"
@@ -359,7 +373,7 @@ audit_unknown() {
         say "warning: unknown Screen Time job $label ($exe) is still running; update MSTR" >&2
     done < <(bash "${BASH_SOURCE[0]}" --audit 2>/dev/null || true)
 }
-if [[ "$user_mode" -eq 0 && "$enable" -eq 0 && "$check" -eq 0 && "$status" -eq 0 && "$restore_plan" -eq 0 ]]; then
+if [[ "$user_mode" -eq 0 && "$enable" -eq 0 && "$check" -eq 0 && "$status" -eq 0 && "$gap" -eq 0 && "$restore_plan" -eq 0 ]]; then
     audit_unknown
 fi
 
@@ -388,14 +402,48 @@ user_agents() {   # per-session jobs in scope that this Mac actually has
         [[ -f "$AGENT_DIR/$plist.plist" ]] && printf '%s\n' "$label"
     done <<<"$JOB_PAIRS"
 }
-user_daemons() {   # shared daemons the scope would have covered
-    local kind label plist n=0
-    while read -r kind label; do
-        [[ "$kind" == daemon ]] || continue
-        plist=$(plist_name_for "$label")
-        [[ -f "$DAEMON_DIR/$plist.plist" ]] && n=$((n + 1))
-    done <<<"$JOB_PAIRS"
-    printf '%s' "$n"
+# Per-account mode leaves the shared system daemons running. This is the one
+# place that decides which limits stay reachable, from the selected patch
+# entries. install.sh, mstr status and the patch script all read this output.
+gap_lines() {
+    local has_remote_agent=0 show_family=0 show_remote=0 family_note=""
+    if printf '%s\n' "$JOB_PAIRS" | grep -qx 'agent com.apple.RemoteManagementAgent'; then
+        has_remote_agent=1
+    fi
+    if printf '%s\n' "$JOB_PAIRS" | grep -qx 'daemon com.apple.familycontrols'; then
+        show_family=1
+    elif [[ "$scope" == screentime ]]; then
+        # Screen Time Content & Privacy settings can be stored as legacy
+        # com.apple.familycontrols.contentfilter managed preferences.
+        show_family=1
+        family_note=" (not in this scope)"
+    fi
+    if printf '%s\n' "$JOB_PAIRS" | grep -qx 'daemon com.apple.remotemanagementd'; then
+        show_remote=1
+    fi
+    if [[ "$show_family" -eq 1 ]]; then
+        printf 'com.apple.familycontrols%s: legacy Family Controls limits can still apply\n' "$family_note"
+        printf '  (web content filters, app allow/deny lists, time allowances, curfews, App Store and media restrictions).\n'
+    fi
+    if [[ "$show_remote" -eq 1 ]]; then
+        printf '%s\n' 'com.apple.remotemanagementd: declarations still sync and store.'
+        if [[ "$has_remote_agent" -eq 1 ]]; then
+            printf '%s\n' '  RemoteManagementAgent is off, so user-scope declarations do not apply.'
+        else
+            printf '%s\n' '  RemoteManagementAgent is not in this pick, so user-scope declarations can still apply.'
+        fi
+    fi
+}
+
+per_account_gap_report() {
+    local gaps line
+    [[ "${MSTR_NO_GAP:-0}" == 1 ]] && return 0
+    gaps=$(gap_lines)
+    [[ -n "$gaps" ]] || return 0
+    say "       shared system daemons stay running: they cannot be per-account"
+    while IFS= read -r line; do
+        [[ -n "$line" ]] && say "gap: $line"
+    done <<<"$gaps"
 }
 user_all_disabled() {
     local label
@@ -526,6 +574,14 @@ jobs_needing() {   # root mode(enable|patch) jobs (newline-separated)
     done <<<"$3"
 }
 
+# --gap: body lines for the limits that can still apply in per-account mode.
+# Read-only and root-free; install.sh and mstr format these lines. It depends
+# only on the catalogue and scope, not on which job files this Mac has.
+if [[ "$gap" -eq 1 ]]; then
+    gap_lines
+    exit 0
+fi
+
 present=$(jobs)
 debug "jobs present [$scope]: [${present//$'\n'/ }]"
 if [[ -z "$present" ]]; then
@@ -630,10 +686,12 @@ if [[ "$user_mode" -eq 1 ]]; then
     fi
     if paused_now; then
         say "paused until $(date -r "$(pause_until)" '+%Y-%m-%d %H:%M'); leaving them enabled for gui/$user_uid [$scope]"
+        per_account_gap_report
         exit 0
     fi
     if user_all_disabled; then
         say "already off for gui/$user_uid [$scope]; nothing to do"
+        per_account_gap_report
         write_state 0
         exit 0
     fi
@@ -651,10 +709,7 @@ if [[ "$user_mode" -eq 1 ]]; then
     done <<<"$user_labels"
     write_state 0
     say "switched off $user_count per-session service(s) for gui/$user_uid [$scope]"
-    shared=$(user_daemons)
-    if [[ "$shared" -gt 0 ]]; then
-        say "       $shared shared system daemon(s) left running: they cannot be per-account"
-    fi
+    per_account_gap_report
     exit 0
 fi
 
