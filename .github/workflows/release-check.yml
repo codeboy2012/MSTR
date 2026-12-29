@@ -10,5 +10,5 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Release metadata, tag, i pin and tarball
+      - name: Release metadata, tag and tarball
         run: bash tests/release_check.sh

@@ -3,8 +3,8 @@
 Tags match `install.sh --version` (installer version and commit). `install.sh --ref=vX.Y.Z`
 refuses to run unless the clone is already checked out at that tag, so a
 known-good release stays reproducible. `tests/release_check.sh` fails unless
-`VERSION`, the top changelog heading, the git tag, and `i`'s pinned tag and
-SHA-256 agree with the release tarball.
+`VERSION`, the top changelog heading, the git tag, and the tarball SHA-256
+pinned in the top changelog section agree with the release tarball.
 
 ## v2.0.0 — 2026-12-29
 

@@ -17,7 +17,7 @@ A lightweight command-line utility for macOS, with configuration profile generat
 
 ---
 
-## What is MSTR?
+## What MSTR does
 
 MSTR is a command-line utility that switches off Screen Time on macOS.
 
@@ -38,25 +38,23 @@ The project focuses on a straightforward experience: run the installer, choose w
 
 ## Important: understand what happens
 
-MSTR behaves differently depending on which platform you use it on.
+MSTR clears Screen Time settings on both platforms, locally and in iCloud:
 
 | Operation | Local Screen Time settings | iCloud Screen Time settings |
 |---|---|---|
-| macOS installation only | Preserved | Preserved |
+| macOS installation | Cleared | Cleared |
 | iPhone/iPad profile on a supervised device | Cleared | Cleared |
 
-> **macOS:** Using MSTR on your Mac does not reset or delete your Screen Time settings or history. This applies locally and in iCloud.
+> **macOS:** Using MSTR on your Mac clears Screen Time settings locally and in iCloud, even on a family-managed account. The old Screen Time settings and history are deleted and do not come back. MSTR does not patch other Macs or devices, but the Screen Time settings stored in iCloud are cleared for the signed-in Apple Account.
 
-> **iPhone and iPad:** Applying MSTR's profile to a supervised device clears Screen Time settings and history locally and in iCloud. Removing the profile later does not restore the deleted information.
+> **iPhone and iPad:** Applying MSTR's profile to a supervised device clears Screen Time settings and history locally and in iCloud, even on a family-managed account. Removing the profile later does not restore the deleted information.
 
 ### iPhone and iPad profile limitations
 
-The profile switches Screen Time off. It does not:
-
-- Remove or bypass a Screen Time passcode.
-- Prevent the device from being erased.
-- Block other operations that require the Screen Time passcode.
-- Modify Apple's online services.
+The profile switches Screen Time off. It cannot remove or bypass a Screen Time passcode.
+Blocking Screen Time on an iPhone or iPad does not stop the device from being erased,
+and does not stop any other action that asks for the Screen Time passcode: those come
+from iCloud, and MSTR cannot stop them. It does not modify Apple's online services.
 
 The profile requires a supervised device. On an unsupervised device, it can install but does not take effect.
 
@@ -69,10 +67,10 @@ The profile requires a supervised device. On an unsupervised device, it can inst
 Open Terminal on your Mac and run:
 
 ```bash
-curl -fsSL https://github.com/codeboy2012/MSTR/raw/main/i | sudo bash
+curl -fsSL https://github.com/codeboy2012/MSTR/raw/main/install.sh | sudo bash
 ```
 
-The installer downloads the pinned release, verifies its SHA-256 checksum, performs prerequisite checks, and starts the installation.
+`install.sh` clones the repo to a temp dir, runs itself from that clone, performs prerequisite checks, applies the patch and removes the temp dir. When there is no terminal, the questions are skipped and the defaults are used.
 
 Installer output is saved to:
 
@@ -120,6 +118,7 @@ You can override the automatic selection with `--global` or `--per-user`.
 - Main targets: macOS 15 Sequoia, macOS 26 Tahoe and macOS 27 Golden Gate.
 - SIP filesystem protections disabled.
 - System-wide mode additionally requires Authenticated Root and FileVault to be disabled.
+- Git, for the one-line install and a manual clone. On a new Mac, run `xcode-select --install` first to install the Command Line Tools.
 - MDM-enrolled Macs require the explicit `--allow-managed` option.
 
 ### Tested configurations
@@ -220,7 +219,7 @@ That message indicates that the profile has taken effect.
 
 - Supervision is required.
 - An unsupervised device may accept the profile without applying its restrictions.
-- The profile clears Screen Time settings locally and in iCloud.
+- The profile clears Screen Time settings locally and in iCloud, even on a family-managed account.
 - Removing a removable profile switches Screen Time back on.
 - Removing the profile does not restore previously deleted settings or history.
 - A locked profile cannot be removed directly through the device's Settings interface.
@@ -286,13 +285,13 @@ The uninstaller:
 - Removes installed scripts, records and the `mstr` command.
 - Reports whether a reboot is required.
 
-**Important:** Uninstalling MSTR does not restore Screen Time settings or history deleted by applying an iPhone/iPad profile.
+**Important:** Uninstalling MSTR does not restore Screen Time settings or history cleared by MSTR, locally or in iCloud.
 
 After uninstalling, restore the macOS security protections that were disabled for installation.
 
 ---
 
-## The 12 managed services
+## The 12 services
 
 MSTR uses individual patch files stored in [`patches/`](patches/).
 
@@ -312,6 +311,17 @@ MSTR uses individual patch files stored in [`patches/`](patches/).
 | 12 | `com.apple.dmd` | Screen Time restrictions delivered to apps |
 
 Each service has its own patch file. The installer, uninstaller and installed `mstr` command use the same service catalogue.
+
+---
+
+## Can MSTR hide only some apps from Screen Time?
+
+No, not on a stock iPhone or iPad. Screen Time records every app that runs.
+Hiding an app icon, renaming it or changing its icon does not hide it from
+Screen Time: the app is still listed under Apps & Websites and in the usage
+totals. A configuration profile can block an app from launching, but it cannot
+keep the app out of Screen Time. On a Mac, MSTR either switches all of Screen
+Time off or leaves it on. There is no option to hide or spoof one app.
 
 ---
 
@@ -391,12 +401,13 @@ Confirm that the device is supervised. An unsupervised device can install the pr
 
 ## Repository structure
 
+The shared state and install paths are defined in `lib/mstr-paths.sh`.
+
 ```text
 MSTR/
 ├── install.sh
 ├── update.sh
 ├── uninstall.sh
-├── i
 │
 ├── bin/
 │   └── mstr
@@ -418,7 +429,7 @@ MSTR/
 │   ├── patch_sandbox.sh
 │   ├── dry_run.sh
 │   ├── ask_mode.py
-│   ├── i_flow.py
+│   ├── one_line.py
 │   ├── menu_ios.py
 │   ├── update_sandbox.sh
 │   ├── release_check.sh
@@ -449,7 +460,7 @@ The check verifies consistency between:
 - The installer version.
 - The top `CHANGELOG.md` heading.
 - The Git tag.
-- The release tag and checksum pinned in `i`.
+- The tarball SHA-256 pinned in the top `CHANGELOG.md` section.
 - The release tarball.
 
 A release should not be published unless all required values agree and the check succeeds.

@@ -6,8 +6,8 @@
 #   - VERSION in install.sh
 #   - the top release heading in CHANGELOG.md
 #   - the git tag vX.Y.Z (it must exist, be in HEAD history, and contain the
-#     same VERSION, CHANGELOG heading and i tag, with no Unreleased section)
-#   - i's pinned tag and SHA-256
+#     same VERSION and CHANGELOG heading, with no Unreleased section)
+#   - the tarball SHA-256 pinned in the top CHANGELOG.md release section
 #   - the release tarball SHA-256 and its tree compared with the tag commit
 #
 # The tarball is --tarball=FILE if given, or downloaded from GitHub for the tag.
@@ -26,8 +26,8 @@ usage() {
     cat <<'EOF'
 usage: bash tests/release_check.sh [--repo=DIR] [--tarball=FILE]
 
-Checks that VERSION, the top CHANGELOG release heading, the git tag vX.Y.Z,
-i's pinned tag and SHA-256, and the release tarball agree.
+Checks that VERSION, the top CHANGELOG release heading and tarball SHA-256,
+the git tag vX.Y.Z, and the release tarball agree.
 
   --repo=DIR      repository to check (default: this clone)
   --tarball=FILE  local release tarball; without it, download the GitHub archive
@@ -72,7 +72,7 @@ bad=0
 ok()   { printf '  ok    %s\n' "$1"; }
 fail() { printf '  FAIL  %s\n' "$1"; bad=$((bad + 1)); }
 
-for f in install.sh CHANGELOG.md i; do
+for f in install.sh CHANGELOG.md; do
     [[ -f "$REPO/$f" ]] || fail "missing $f"
 done
 
@@ -104,39 +104,23 @@ if [[ -f "$REPO/CHANGELOG.md" ]]; then
     fi
 fi
 
-i_tag=""
-i_sha=""
-if [[ -f "$REPO/i" ]]; then
-    # Read the last assignment, as Bash does. Skip comments and handle quotes.
-    i_tag=$(awk '
-        /^[[:space:]]*#/ { next }
-        /^[[:space:]]*tag=/ {
-            v=$0; sub(/^[[:space:]]*tag=/, "", v)
-            if (match(v, /^"[^"]*"/)) v=substr(v, 2, RLENGTH - 2)
-            else sub(/[[:space:]].*$/, "", v)
-            last=v
+changelog_sha=""
+if [[ -f "$REPO/CHANGELOG.md" ]]; then
+    # The pin is the backticked SHA-256 on the line after the "Release
+    # tarball" line in the top release section (added after the tag exists).
+    changelog_sha=$(awk -v tag="$tag" '
+        /^## / { if (seen) exit; if (index($0, "## " tag " ") == 1) seen=1; next }
+        !seen { next }
+        want {
+            v=$0; gsub(/`/, "", v); gsub(/[[:space:]]/, "", v)
+            print v; exit
         }
-        END { print last }
-    ' "$REPO/i")
-    i_sha=$(awk '
-        /^[[:space:]]*#/ { next }
-        /^[[:space:]]*sha=/ {
-            v=$0; sub(/^[[:space:]]*sha=/, "", v)
-            if (match(v, /^"[^"]*"/)) v=substr(v, 2, RLENGTH - 2)
-            else sub(/[[:space:]].*$/, "", v)
-            last=v
-        }
-        END { print last }
-    ' "$REPO/i")
-    if [[ "$i_tag" == "$tag" ]]; then
-        ok "i pins tag $i_tag"
+        index($0, "Release tarball `" tag ".tar.gz` SHA-256:") == 1 { want=1 }
+    ' "$REPO/CHANGELOG.md")
+    if [[ "$changelog_sha" =~ ^[0-9a-f]{64}$ ]]; then
+        ok "CHANGELOG has a 64-hex tarball SHA-256 pin"
     else
-        fail "i pins tag '${i_tag:-<missing>}', expected $tag"
-    fi
-    if [[ "$i_sha" =~ ^[0-9a-f]{64}$ ]]; then
-        ok "i has a 64-hex SHA-256 pin"
-    else
-        fail "i pinned SHA-256 is '${i_sha:-<empty>}' (expected 64 lowercase hex)"
+        fail "CHANGELOG tarball SHA-256 pin is '${changelog_sha:-<missing>}' (expected 64 lowercase hex)"
     fi
 fi
 
@@ -180,23 +164,6 @@ if command -v git >/dev/null 2>&1 \
         else
             ok "tag commit CHANGELOG has no Unreleased section"
         fi
-        tag_i_tag=$(git -c safe.directory="$REPO" -C "$REPO" \
-            show "$tag_commit:i" 2>/dev/null \
-            | awk '
-                /^[[:space:]]*#/ { next }
-                /^[[:space:]]*tag=/ {
-                    v=$0; sub(/^[[:space:]]*tag=/, "", v)
-                    if (match(v, /^"[^"]*"/)) v=substr(v, 2, RLENGTH - 2)
-                    else sub(/[[:space:]].*$/, "", v)
-                    last=v
-                }
-                END { print last }
-            ' || true)
-        if [[ "$tag_i_tag" == "$tag" ]]; then
-            ok "tag commit i pins tag $tag"
-        else
-            fail "tag $tag commit i pins tag '${tag_i_tag:-<missing>}', expected $tag"
-        fi
     else
         fail "git tag $tag does not exist"
     fi
@@ -231,10 +198,10 @@ if [[ "$have_tag" -eq 1 ]]; then
         fi
         if [[ -n "$TMP" ]]; then
             actual=$(shasum -a 256 "$src" | awk '{ print $1 }')
-            if [[ "$actual" == "$i_sha" ]]; then
-                ok "release tarball SHA-256 matches i pin"
+            if [[ "$actual" == "$changelog_sha" ]]; then
+                ok "release tarball SHA-256 matches CHANGELOG pin"
             else
-                fail "release tarball SHA-256 $actual does not match i pin '${i_sha:-<empty>}'"
+                fail "release tarball SHA-256 $actual does not match CHANGELOG pin '${changelog_sha:-<missing>}'"
             fi
             extract="$TMP/extract"
             mkdir -p "$extract"

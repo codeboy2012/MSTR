@@ -16,6 +16,6 @@ if ! command -v shellcheck >/dev/null 2>&1; then
 fi
 
 shellcheck -s bash -S warning \
-    install.sh uninstall.sh update.sh i lib/mstr-paths.sh lib/disable-screentime.sh \
+    install.sh uninstall.sh update.sh lib/mstr-paths.sh lib/disable-screentime.sh \
     lib/disable-screentime-login.sh lib/mstr-ios.sh bin/mstr \
     tests/release_check.sh tests/release_sandbox.sh

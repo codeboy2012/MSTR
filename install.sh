@@ -8,6 +8,9 @@
 #                          [--ios [--out=FILE|--print] [--lock|--removable]]
 #                          [--ref=<tag>] [--allow-managed]
 #
+# One line, no clone needed (install.sh clones the repo to a temp dir first):
+#     curl -L github.com/codeboy2012/MSTR/raw/main/install.sh | sudo bash
+#
 # Using MSTR clears Screen Time settings on this Mac and in iCloud, even on a
 # family-managed account. The old settings and history do not come back.
 #
@@ -20,7 +23,7 @@
 # detects what is still on, prints the exact steps, and exits. It never reboots
 # your Mac -- it tells you when a reboot is needed instead. The one exception is
 # Setup Assistant (no real account yet, console user _mbsetupuser): there, the
-# one-line installer reboots once the new snapshot is sealed, so it boots it.
+# installer reboots once the new snapshot is sealed, so it boots it.
 #
 # On an interactive run it asks what to do: remove Screen Time on this Mac, or
 # write the iPhone/iPad profile (removable or locked).
@@ -33,11 +36,18 @@
 # sealed system-wide patch even with several accounts; --per-user forces
 # per-account mode on a single-account Mac.
 #
-# It uses this clone as it is: it never pulls main, never fetches an update and
-# never restarts itself on new code. To update from a release, run
-# `bash update.sh` in the clone (not with sudo). update.sh verifies a signed
-# release tag or the release tarball SHA-256 first, moves the clone to that
-# verified tree, then runs this installer as root.
+# In a clone, install.sh uses that clone as it is: it never pulls main, never
+# fetches an update and never restarts itself on new code. To update from a
+# release, run `bash update.sh` in the clone (not with sudo). update.sh
+# verifies a signed release tag or the release tarball SHA-256 first, moves
+# the clone to that verified tree, then runs this installer as root.
+#
+# Run from the one-line command, no clone exists yet: install.sh clones
+# https://github.com/codeboy2012/MSTR.git (MSTR_REPO overrides it) into a temp
+# dir, then runs itself from that clone with --ask-mode, reading answers from
+# the terminal (/dev/tty; /dev/null when there is none). The output is kept in
+# /tmp/mstr-install.log (MSTR_LOG overrides it), and the temp dir is removed
+# when the run ends.
 #
 # Flags (all optional, none change what a plain run installs):
 #   --no-pull  accepted for old scripts; install.sh never pulls or updates.
@@ -80,12 +90,51 @@
 
 set -euo pipefail
 
-SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MSTR_PATHS_SRC="$SRC_DIR/lib/mstr-paths.sh"
-if [[ ! -r "$MSTR_PATHS_SRC" ]]; then
-    printf 'MSTR: missing %s\n' "$MSTR_PATHS_SRC" >&2
-    exit 1
+# --- one-line install --------------------------------------------------------
+# Piped from curl (`curl -L .../install.sh | sudo bash`), this script has no
+# clone next to it. Clone the repo to a temp dir and run install.sh from the
+# clone, as a manual `git clone` would. A run inside a clone skips this block.
+# MSTR_REPO and MSTR_LOG override the clone URL and the log path.
+SELF="${BASH_SOURCE[0]:-}"
+SRC_DIR=""
+if [[ -n "$SELF" ]]; then
+    SRC_DIR="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)" || SRC_DIR=""
 fi
+if [[ -z "$SRC_DIR" || ! -r "$SRC_DIR/lib/mstr-paths.sh" ]]; then
+    repo_url="${MSTR_REPO:-https://github.com/codeboy2012/MSTR.git}"
+    log="${MSTR_LOG:-/tmp/mstr-install.log}"
+    d="$(mktemp -d "${TMPDIR:-/tmp}/mstr.XXXXXX")" || {
+        echo "MSTR: could not create a temp dir" >&2
+        exit 1
+    }
+    trap 'rm -rf "$d"' EXIT
+    if ! command -v git >/dev/null 2>&1; then
+        echo "MSTR: git is needed to clone $repo_url (install it with: xcode-select --install)" >&2
+        exit 1
+    fi
+    echo "MSTR: cloning $repo_url" >&2
+    if ! GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null clone --quiet --depth 1 "$repo_url" "$d/repo" </dev/null >&2; then
+        echo "MSTR: could not clone $repo_url (is Git installed? try: xcode-select --install)" >&2
+        exit 1
+    fi
+    installer="$d/repo/install.sh"
+    if [[ ! -f "$installer" ]]; then
+        echo "MSTR: the clone of $repo_url has no install.sh" >&2
+        exit 1
+    fi
+    # stdin is the pipe (curl | bash), so the questions read the terminal.
+    # With no terminal at all (a cron job, a closed session) use /dev/null.
+    if { : </dev/tty; } 2>/dev/null; then input=/dev/tty; else input=/dev/null; fi
+    set +e
+    bash "$installer" --ask-mode "$@" <"$input" 2>&1 | tee "$log"
+    rc=${PIPESTATUS[0]}
+    set -e
+    if [[ "$rc" -ne 0 ]]; then
+        echo "MSTR: the installer stopped (exit $rc). Log: $log" >&2
+    fi
+    exit "$rc"
+fi
+MSTR_PATHS_SRC="$SRC_DIR/lib/mstr-paths.sh"
 # shellcheck source=lib/mstr-paths.sh
 . "$MSTR_PATHS_SRC"
 
@@ -108,6 +157,9 @@ plain() { printf '%s\n' "$1"; }
 usage() {
     cat <<'EOF'
 usage: sudo bash install.sh [options]
+
+One line, no clone needed (clones the repo to a temp dir first):
+  curl -L github.com/codeboy2012/MSTR/raw/main/install.sh | sudo bash
 
   --check                 read-only readiness report, no changes, no root
                           (exit 0 = applied, 1 = can be applied, 2 = blocked)
@@ -266,10 +318,10 @@ choose_action() {
     echo
 }
 
-# --ask-mode: the one-line installer lets you pick between the sealed
-# system-wide patch and per-account mode. The automatic choice is the default;
-# with no real account yet (Setup Assistant) there is nothing per-account to
-# patch, so the question is skipped.
+# --ask-mode: lets you pick between the sealed system-wide patch and
+# per-account mode (the one-line path passes this flag). The automatic choice
+# is the default; with no real account yet (Setup Assistant) there is nothing
+# per-account to patch, so the question is skipped.
 choose_mode() {
     local def answer
     if [[ "$real_user_count" -eq 0 ]]; then return 0; fi

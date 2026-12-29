@@ -28,7 +28,6 @@ git -C "$REL" config tag.gpgsign false
 
 printf '#!/bin/bash\nVERSION="%s"\n' "$VERSION" > "$REL/install.sh"
 printf '# Changelog\n\n## %s — 2026-12-27\n\n### Added\n\n- test\n' "$TAG" > "$REL/CHANGELOG.md"
-printf 'tag=%s\nsha=""\n' "$TAG" > "$REL/i"
 printf '#!/bin/bash\n' > "$REL/update.sh"
 git -C "$REL" add -A
 git -C "$REL" commit -qm "release $TAG"
@@ -39,9 +38,10 @@ git -C "$REL" archive --format=tar.gz --prefix="MSTR-${VERSION}/" "$TAG" -o "$TA
 SHA=$(shasum -a 256 "$TARBALL" | awk '{ print $1 }')
 
 # The checksum pin lands after the tag, as in the real release flow.
-printf 'tag=%s\nsha="%s"\n' "$TAG" "$SHA" > "$REL/i"
+printf '# Changelog\n\n## %s — 2026-12-27\n\nRelease tarball `%s.tar.gz` SHA-256:\n`%s`\n\n### Added\n\n- test\n' \
+    "$TAG" "$TAG" "$SHA" > "$REL/CHANGELOG.md"
 git -C "$REL" add -A
-git -C "$REL" commit -qm "pin $TAG tarball"
+git -C "$REL" commit -qm "pin $TAG tarball SHA-256 in CHANGELOG"
 
 RC=0
 OUT=""
@@ -62,8 +62,8 @@ copy_repo() {   # name
 
 run_check "$REL"
 if [[ "$RC" -eq 0 ]] && grep -q "release check passed for $TAG" <<<"$OUT" \
-   && grep -q 'i has a 64-hex SHA-256 pin' <<<"$OUT" \
-   && grep -q 'release tarball SHA-256 matches i pin' <<<"$OUT" \
+   && grep -q 'CHANGELOG has a 64-hex tarball SHA-256 pin' <<<"$OUT" \
+   && grep -q 'release tarball SHA-256 matches CHANGELOG pin' <<<"$OUT" \
    && grep -q "release tarball content matches tag $TAG tree" <<<"$OUT"; then
     ok "consistent release metadata and tarball pass"
 else
@@ -107,23 +107,14 @@ else
     bad "missing tag was not caught (exit $RC): $OUT"
 fi
 
-d=$(copy_repo itag)
-sed "s/^tag=.*/tag=v9.9.8/" "$REL/i" > "$d/i"
-run_check "$d"
-if [[ "$RC" -eq 1 ]] && grep -q "i pins tag 'v9.9.8', expected $TAG" <<<"$OUT"; then
-    ok "i pinned tag disagreement fails"
-else
-    bad "i tag mismatch was not caught (exit $RC): $OUT"
-fi
-
-d=$(copy_repo isha)
+d=$(copy_repo chsha)
 sed "s/$SHA/0000000000000000000000000000000000000000000000000000000000000000/" \
-    "$REL/i" > "$d/i"
+    "$REL/CHANGELOG.md" > "$d/CHANGELOG.md"
 run_check "$d"
-if [[ "$RC" -eq 1 ]] && grep -q 'does not match i pin' <<<"$OUT"; then
-    ok "i SHA-256 disagreement with the tarball fails"
+if [[ "$RC" -eq 1 ]] && grep -q 'does not match CHANGELOG pin' <<<"$OUT"; then
+    ok "CHANGELOG SHA-256 disagreement with the tarball fails"
 else
-    bad "i SHA mismatch was not caught (exit $RC): $OUT"
+    bad "CHANGELOG SHA mismatch was not caught (exit $RC): $OUT"
 fi
 
 TREE_TAR="$TMP/bad-tree.tar.gz"
@@ -133,8 +124,7 @@ printf 'extra\n' > "$TMP/badtree/MSTR-$VERSION/extra.txt"
 tar czf "$TREE_TAR" -C "$TMP/badtree" "MSTR-$VERSION"
 TREE_SHA=$(shasum -a 256 "$TREE_TAR" | awk '{ print $1 }')
 d=$(copy_repo tree)
-sed "s/$SHA/$TREE_SHA/" "$REL/i" > "$d/i"
-sed "s/$SHA/$TREE_SHA/" "$REL/update.sh" > "$d/update.sh"
+sed "s/$SHA/$TREE_SHA/" "$REL/CHANGELOG.md" > "$d/CHANGELOG.md"
 run_check "$d" --tarball="$TREE_TAR"
 if [[ "$RC" -eq 1 ]] && grep -q "does not match tag $TAG tree" <<<"$OUT"; then
     ok "tarball SHA-256 match with a different tree fails"
@@ -167,30 +157,12 @@ else
 fi
 
 d=$(copy_repo emptypin)
-printf 'tag=%s\nsha=""\n' "$TAG" > "$d/i"
+grep -v "Release tarball\|$SHA" "$REL/CHANGELOG.md" > "$d/CHANGELOG.md"
 run_check "$d"
-if [[ "$RC" -eq 1 ]] && grep -q "i pinned SHA-256 is '<empty>'" <<<"$OUT"; then
-    ok "empty i SHA-256 pin fails"
+if [[ "$RC" -eq 1 ]] && grep -q "CHANGELOG tarball SHA-256 pin is '<missing>'" <<<"$OUT"; then
+    ok "missing CHANGELOG SHA-256 pin fails"
 else
-    bad "empty i pin was not caught (exit $RC): $OUT"
-fi
-
-d=$(copy_repo duptag)
-printf 'tag=v9.9.8\n' >> "$d/i"
-run_check "$d"
-if [[ "$RC" -eq 1 ]] && grep -q "i pins tag 'v9.9.8', expected $TAG" <<<"$OUT"; then
-    ok "a later duplicate tag= line fails, as Bash uses the last one"
-else
-    bad "duplicate tag= was not caught (exit $RC): $OUT"
-fi
-
-d=$(copy_repo dupsha)
-printf 'sha="%s"\n' "$(printf '0%.0s' $(seq 1 64))" >> "$d/i"
-run_check "$d"
-if [[ "$RC" -eq 1 ]] && grep -q 'does not match i pin' <<<"$OUT"; then
-    ok "a later duplicate sha= line fails, as Bash uses the last one"
-else
-    bad "duplicate sha= was not caught (exit $RC): $OUT"
+    bad "missing CHANGELOG pin was not caught (exit $RC): $OUT"
 fi
 
 d=$(copy_repo badversion)
@@ -228,20 +200,6 @@ if [[ "$RC" -eq 1 ]] && grep -q "not an ancestor of HEAD" <<<"$OUT"; then
     ok "tag outside HEAD history fails"
 else
     bad "tag outside HEAD history was not caught (exit $RC): $OUT"
-fi
-
-d=$(copy_repo tagitag)
-git -C "$d" tag -d "$TAG" >/dev/null
-printf 'tag=v9.9.8\nsha="%s"\n' "$SHA" > "$d/i"
-git -C "$d" add i
-git -C "$d" commit -qm "tag points at a different i tag"
-git -C "$d" tag -a "$TAG" -m "$TAG"
-cp "$REL/i" "$d/i"
-run_check "$d"
-if [[ "$RC" -eq 1 ]] && grep -q "tag $TAG commit i pins tag 'v9.9.8'" <<<"$OUT"; then
-    ok "tag commit with a different i tag fails"
-else
-    bad "tag i tag mismatch was not caught (exit $RC): $OUT"
 fi
 
 d=$(copy_repo tagunreleased)

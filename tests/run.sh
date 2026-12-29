@@ -35,7 +35,7 @@ printf 'MSTR tests -- /bin/bash %s\n' "$(/bin/bash -c 'echo $BASH_VERSION')"
 
 # ---------------------------------------------------------------------------
 section "syntax"
-for f in install.sh uninstall.sh update.sh i lib/*.sh bin/mstr tests/run.sh tests/dry_run.sh tests/patch_sandbox.sh tests/update_sandbox.sh tests/release_check.sh tests/release_sandbox.sh tests/setup.sh tests/shellcheck.sh; do
+for f in install.sh uninstall.sh update.sh lib/*.sh bin/mstr tests/run.sh tests/dry_run.sh tests/patch_sandbox.sh tests/update_sandbox.sh tests/release_check.sh tests/release_sandbox.sh tests/setup.sh tests/shellcheck.sh; do
     if [[ ! -f "$f" ]]; then bad "bash -n $f (file is missing)"; continue; fi
     if "$SH" -n "$f" 2>"$TMP/err"; then ok "bash -n $f"; else bad "bash -n $f: $(head -1 "$TMP/err")"; fi
 done
@@ -44,9 +44,9 @@ for p in lib/*.plist; do
     if plutil -lint "$p" >/dev/null 2>&1; then ok "plutil -lint $p"; else bad "plutil -lint $p"; fi
 done
 if command -v python3 >/dev/null 2>&1; then
-    python3 -m py_compile tests/ask_mode.py tests/i_flow.py tests/menu_ios.py >/dev/null 2>&1 \
-        && ok "py_compile tests/ask_mode.py tests/i_flow.py tests/menu_ios.py" \
-        || bad "py_compile tests/ask_mode.py tests/i_flow.py tests/menu_ios.py"
+    python3 -m py_compile tests/ask_mode.py tests/one_line.py tests/menu_ios.py >/dev/null 2>&1 \
+        && ok "py_compile tests/ask_mode.py tests/one_line.py tests/menu_ios.py" \
+        || bad "py_compile tests/ask_mode.py tests/one_line.py tests/menu_ios.py"
 else
     skip "python3 not installed (pty key tests skipped)"
 fi
@@ -460,15 +460,15 @@ if command -v python3 >/dev/null 2>&1; then
         bad "--ask-mode: no-account flow failed (exit $rc)"
     fi
 
-    # The one-line installer i itself: unpack, </dev/tty reattach, prompts, log,
-    # temp cleanup, and the download/checksum error messages.
-    out=$(python3 tests/i_flow.py "$PWD" 2>&1)
+    # The one-line install.sh path: piped stdin, clone, </dev/tty reattach,
+    # prompts, log, temp cleanup, argument pass-through and clone errors.
+    out=$(python3 tests/one_line.py "$PWD" 2>&1)
     rc=$?
     n=$(printf '%s\n' "$out" | grep -c '^  ok')
     if [[ "$rc" -eq 0 ]]; then
-        ok "one-line installer pty ($n checks)"
+        ok "one-line install.sh pty ($n checks)"
     else
-        bad "one-line installer pty ($n checks passed)"
+        bad "one-line install.sh pty ($n checks passed)"
         printf '%s\n' "$out" | grep -E '^  (FAIL|skip)' | sed 's/^/        /'
     fi
 else
@@ -774,6 +774,27 @@ grep -q 'tests/REAL_DEVICES.md' README.md \
 grep -q 'lib/mstr-paths.sh' README.md \
     && ok "README lists the shared paths file" \
     || bad "README layout missing lib/mstr-paths.sh"
+[[ ! -e i ]] && ok "the separate one-line installer i is removed" \
+    || bad "the i script is still present"
+grep -q 'github.com/codeboy2012/MSTR/raw/main/install.sh | sudo bash' README.md \
+    && ok "README has the install.sh one-line command" \
+    || bad "README one-line install.sh command missing"
+grep -q 'clones the repo to a temp dir' README.md \
+    && ok "README says install.sh clones the repo" \
+    || bad "README does not say install.sh clones the repo"
+if grep -q 'raw/main/i\b' README.md; then
+    bad "README still points at the removed i script"
+else
+    ok "README no longer points at the removed i script"
+fi
+grep -q 'MSTR_REPO' install.sh && grep -q 'raw/main/install.sh' install.sh \
+    && ok "install.sh documents the one-line clone command" \
+    || bad "install.sh one-line clone text missing"
+if grep -q 'i pins\|i has a\|i pin\|/i\b' tests/release_check.sh tests/release_sandbox.sh; then
+    bad "the release checks still mention i"
+else
+    ok "the release checks no longer mention i"
+fi
 
 # ---------------------------------------------------------------------------
 section "shellcheck"
