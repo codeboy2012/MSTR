@@ -8,9 +8,6 @@ SHA-256 agree with the release tarball.
 
 ## v2.0.0 — 2026-12-29
 
-Release tarball `v2.0.0.tar.gz` SHA-256:
-`eea7e9a5fbec188af541b17b9a32ab7ba28e54041062d3be4f927c9ebb08aaec`
-
 ### Added
 
 - `lib/mstr-paths.sh`: one shared file for every preference/state path, every
@@ -51,6 +48,12 @@ Release tarball `v2.0.0.tar.gz` SHA-256:
   those come from iCloud and MSTR cannot stop them. The profile also keeps
   Screen Time off on a supervised child/teen device even while Screen Time
   Sharing is on, and Sign Out works on the Mac once Screen Time is off.
+- MSTR now warns that using it clears Screen Time settings locally and in
+  iCloud, even on a family-managed account, and that the old settings and
+  Screen Time history do not come back. The old claims that iCloud and other
+  devices are untouched, and that organizer settings come back from iCloud
+  within minutes, are removed from the README, installer, `mstr`, iPhone/iPad
+  profile, uninstaller and tests.
 
 ## v1.11.0 — 2026-12-27
 
