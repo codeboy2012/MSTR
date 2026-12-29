@@ -7,11 +7,10 @@
 A lightweight command-line utility for macOS, with configuration profile generation for supervised iOS and iPadOS devices.
 
 [![Latest Release](https://img.shields.io/github/v/release/codeboy2012/MSTR?display_name=tag&style=for-the-badge)](https://github.com/codeboy2012/MSTR/releases)
-[![License](https://img.shields.io/github/license/codeboy2012/MSTR?style=for-the-badge)](LICENSE)
 [![Tests](https://img.shields.io/github/actions/workflow/status/codeboy2012/MSTR/tests.yml?branch=main&style=for-the-badge&label=tests)](https://github.com/codeboy2012/MSTR/actions/workflows/tests.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/codeboy2012/MSTR?style=for-the-badge)](https://github.com/codeboy2012/MSTR/stargazers)
 
-[**Download**](https://github.com/codeboy2012/MSTR/releases/latest) · [**Documentation**](#documentation) · [**Report a Bug**](https://github.com/codeboy2012/MSTR/issues)
+[**Download**](https://github.com/codeboy2012/MSTR/releases/latest) · [**Documentation**](#what-mstr-does) · [**Report a Bug**](https://github.com/codeboy2012/MSTR/issues)
 
 </div>
 
@@ -439,7 +438,8 @@ MSTR/
 │
 ├── .github/
 │   └── workflows/
-│       └── tests.yml
+│       ├── tests.yml
+│       └── release-check.yml
 │
 ├── CHANGELOG.md
 └── README.md
@@ -466,6 +466,8 @@ The check verifies consistency between:
 A release should not be published unless all required values agree and the check succeeds.
 
 The manual `release-check` GitHub workflow runs this validation.
+
+If a release tag is moved, a clone that already fetched the old tag must run `git fetch --tags --force` before the release check can see the new tag.
 
 ---
 

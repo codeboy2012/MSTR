@@ -41,16 +41,12 @@ Release tarball `v2.1.0.tar.gz` SHA-256:
   tarball SHA-256 pin from the top `CHANGELOG.md` section instead of `i`, and
   no longer check an `i` file. `CHANGELOG.md`, the ShellCheck list and the CI
   workflows drop `i`; the release-check workflow step is renamed.
-- README Release notes say that a clone which already fetched a moved release
-  tag must run `git fetch --tags --force` before the release check can see the
-  new tag.
-
 ### Fixed
 
 - The README clearing warning now says using MSTR clears Screen Time settings
   locally and in iCloud, even on a family-managed account, for both the Mac
-  and a supervised iPhone/iPad. The v2.0.0 notes say `uninstall.sh` warns that
-  cleared settings and history are not restored.
+  and a supervised iPhone/iPad, and that the old settings and history do not
+  come back.
 
 ## v2.0.0 — 2026-12-29
 
