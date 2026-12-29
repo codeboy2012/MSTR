@@ -41,6 +41,7 @@ Release tarball `v2.1.0.tar.gz` SHA-256:
   tarball SHA-256 pin from the top `CHANGELOG.md` section instead of `i`, and
   no longer check an `i` file. `CHANGELOG.md`, the ShellCheck list and the CI
   workflows drop `i`; the release-check workflow step is renamed.
+
 ### Fixed
 
 - The README clearing warning now says using MSTR clears Screen Time settings
