@@ -55,8 +55,9 @@ Release tarball `v2.0.0.tar.gz` SHA-256:
   iCloud, even on a family-managed account, and that the old settings and
   Screen Time history do not come back. The old claims that iCloud and other
   devices are untouched, and that organizer settings come back from iCloud
-  within minutes, are removed from the README, installer, `mstr`, iPhone/iPad
-  profile, uninstaller and tests.
+  within minutes, are removed from the README, installer, `mstr` and
+  iPhone/iPad profile. `uninstall.sh` now says uninstalling does not restore
+  cleared settings or history, and the tests check the warning text.
 
 ## v1.11.0 — 2026-12-27
 

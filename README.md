@@ -221,7 +221,9 @@ tarball agree. `tests/release_check.sh` checks them and exits non-zero on any
 mismatch; the manual `release-check` GitHub workflow runs it. Move the
 `Unreleased` entries in `CHANGELOG.md` under `## vX.Y.Z — YYYY-MM-DD`, set
 `VERSION` and `i`'s tag, commit and tag `vX.Y.Z`, add the tarball SHA-256 to
-`i` and the release notes, then run `tests/release_check.sh`.
+`i` and the release notes, then run `tests/release_check.sh`. If a release tag
+is moved, a clone that already fetched the old tag must run
+`git fetch --tags --force` before the release check can see the new one.
 
 ## Uninstall
 
