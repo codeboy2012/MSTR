@@ -8,6 +8,9 @@ pinned in the top changelog section agree with the release tarball.
 
 ## v2.1.0 — 2026-12-29
 
+Release tarball `v2.1.0.tar.gz` SHA-256:
+`9a90d3d1335c14af03560f702ae09ae72b88e18a103bcda77353152ae0424abd`
+
 ### Added
 
 - `install.sh` is now the one-line installer. Piped from curl with no clone
