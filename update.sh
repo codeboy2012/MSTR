@@ -25,7 +25,7 @@
 #     bash update.sh --check
 #     bash update.sh --tag=vX.Y.Z --sha256=<hash from the release notes>
 #     bash update.sh --uninstall
-#     bash update.sh -- --scope=all
+#     bash update.sh -- --ask-mode
 #
 # Exit codes: 0 = updated/verified/nothing to do, 1 = failed or refused,
 # 2 = usage error or run as root.

@@ -3,10 +3,10 @@
 #   Setup Assistant (as root):  curl -L github.com/codeboy2012/MSTR/raw/main/i | bash
 #   On a Mac (admin account):   curl -L github.com/codeboy2012/MSTR/raw/main/i | sudo bash
 # Downloads one fixed release tarball, checks its SHA-256, unpacks it to a temp
-# dir, then runs install.sh with the mode question (system-wide or this account
-# only) and the usual choices. stdin is moved back to the terminal so the
-# questions can read your answers. The temp dir is removed on exit; the output
-# is kept in /tmp/mstr-install.log (open it with Console).
+# dir, then runs install.sh with the menu (Mac or iPhone/iPad profile) and the
+# mode question (system-wide or this account only). stdin is moved back to the
+# terminal so the questions can read your answers. The temp dir is removed on
+# exit; the output is kept in /tmp/mstr-install.log (open it with Console).
 #
 # No network in Setup Assistant? Download the tarball on another Mac, copy it
 # over on a USB stick, then run:

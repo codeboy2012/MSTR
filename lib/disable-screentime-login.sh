@@ -29,8 +29,8 @@ saved="$(tr -dc '0-9' < "$UID_FILE" 2>/dev/null || true)"
 
 out=$(/bin/bash "$LIB" --user="$saved" 2>&1)
 rc=$?
-# launchd discards this agent's output, so send each line to the unified log
-# under a tag that mstr --log and mstr diagnose both search for.
+# launchd discards this agent's output, so send each line to the unified log.
+# Read it with: log show --predicate 'eventMessage CONTAINS "disable-screentime"'
 if [[ -n "$out" ]]; then
     while IFS= read -r line; do
         logger -t disable-screentime-login -- "disable-screentime-login: $line" 2>/dev/null || true

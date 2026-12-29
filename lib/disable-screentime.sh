@@ -2,14 +2,13 @@
 #
 # disable-screentime.sh
 #
-# Adds `Disabled=true` to the Screen Time and/or Family Controls launchd jobs on
-# the sealed System volume, then re-seals a new boot snapshot with `bless`.
-# macOS boots from that snapshot, so the jobs never launch.
+# Adds `Disabled=true` to the Screen Time launchd jobs on the sealed System
+# volume, then re-seals a new boot snapshot with `bless`. macOS boots from that
+# snapshot, so the jobs never launch.
 #
 # Installed to /Library/Scripts and run on every boot by the LaunchDaemon so
 # the patch is re-applied after macOS updates (which ship a fresh, unpatched
-# System volume). Without --scope it reads the scope the installer saved, so the
-# daemon keeps re-applying the same choice.
+# System volume).
 #
 # Requires: macOS 11+ (sealed System volume), SIP disabled and Authenticated
 # Root disabled -- --create-snapshot needs both off.
@@ -17,28 +16,18 @@
 # Usage: disable-screentime.sh [--check] [--enable] [--debug] [--list] [--status]
 #                            [--restore-plan] [--audit] [--print-volume] [--gap]
 #                            [--user=<uid>|--global]
-#                            [--scope=all|screentime|family|signout|everything|custom]
-#                            [--jobs=label,label]
-#   --scope   what to act on. all = Screen Time + Family Controls (default),
-#             screentime = Screen Time jobs only, family = Family Controls only,
-#             signout = only the family-membership daemon, to unblock the Apple
-#             Account Sign Out button without touching Screen Time,
-#             everything = all of the above plus purchase approvals and the
-#             device-management services that carry restrictions,
-#             custom = exactly the labels saved in the manual-selection file.
-#   --list    print every patch file (kind, label, scopes, title) and exit.
+#   --list    print every patch file (kind, label, title) and exit.
 #             Read-only; no root needed.
-#   --status  print one tab-separated row per service with this Mac's state
-#             (used by the terminal app). Read-only; no root needed.
+#   --status  print one tab-separated row per service with this Mac's state.
+#             Read-only; no root needed.
 #   --gap     print the limits that can still apply in per-account mode because
-#             the selected shared system daemons stay running. Read-only; used
-#             by install.sh and mstr status. --jobs=label,label overrides the
-#             saved manual pick for --scope=custom.
+#             the shared system daemons stay running. Read-only; used by
+#             install.sh.
 #   --enable  the reverse: delete Disabled so the jobs start again. Used by
 #             uninstall.sh; --check then means "already enabled". A job that
 #             was already Disabled before MSTR first ran is left alone, from
 #             the values recorded in com.disable-screentime.orig.
-#   --restore-plan  print "label<TAB>keep|enable" for the scope from that
+# --restore-plan  print "label<TAB>keep|enable" for every service from that
 #             record. Read-only; what --enable will do to each job.
 #   --audit   list launchd jobs that run one of the binaries this catalogue
 #             patches under a label it does not know: a macOS release that
@@ -56,9 +45,7 @@
 #   --global  force the system-wide sealed patch.
 #
 # State kept in /Library/Preferences (MSTR_PREFS moves it, tests use a tmpdir):
-#   .scope   the saved choice      .jobs   the manual pick
 #   .orig    Disabled before MSTR  .state  pending=1 while a reboot is owed
-#   .pause   epoch until jobs are deliberately left enabled (mstr pause)
 #   .mode    global | user   .uid   the account per-account mode acts on
 #   --check   report state only: exit 0 = patched, 1 = patch still needed.
 #             The installer uses this so both files share one rule for what
@@ -77,20 +64,16 @@ SYS_LIBRARY="${MSTR_SYSTEM_LIBRARY:-/System/Library}"
 AGENT_DIR="$SYS_LIBRARY/LaunchAgents"
 DAEMON_DIR="$SYS_LIBRARY/LaunchDaemons"
 PREFS="${MSTR_PREFS:-/Library/Preferences}"
-SCOPE_FILE="$PREFS/com.disable-screentime.scope"
-JOBS_FILE="$PREFS/com.disable-screentime.jobs"
 ORIG_FILE="$PREFS/com.disable-screentime.orig"
 STATE_FILE="$PREFS/com.disable-screentime.state"
-PAUSE_FILE="$PREFS/com.disable-screentime.pause"
 MODE_FILE="$PREFS/com.disable-screentime.mode"
 UID_FILE="$PREFS/com.disable-screentime.uid"
 LOG_FILE=/var/log/disable-screentime.log
 PB=/usr/libexec/PlistBuddy
 
 # Every launchd job this tool can touch is one file in patches/: its label, its
-# process path, its bundle id, the scopes that include it and what it does. No
-# job list lives in this script, so the installer, the uninstaller and the
-# terminal app cannot disagree about what a scope means.
+# process path, its bundle id and what it does. No job list lives in this
+# script, so the installer and the uninstaller cannot disagree about it.
 #
 # A patch file may also set PLIST=<file name without .plist> when the launchd
 # job's file is not named after its label (com.apple.dmd lives in
@@ -116,10 +99,8 @@ restore_plan=0
 audit=0
 print_volume=0
 gap=0
-cli_jobs=""
 user_uid=""
 force_global=0
-scope=""
 for arg in "$@"; do
     case "$arg" in
         --check) check=1 ;;
@@ -131,25 +112,14 @@ for arg in "$@"; do
         --audit) audit=1 ;;
         --print-volume) print_volume=1 ;;
         --gap) gap=1 ;;
-        --jobs=*) cli_jobs=${arg#--jobs=} ;;
         --user=*) user_uid=${arg#--user=} ;;
         --global) force_global=1 ;;
-        --scope=*) scope=${arg#--scope=} ;;
         *)
-            say "error: unknown option '$arg' (use --check, --enable, --debug, --list, --status, --gap, --restore-plan, --audit, --print-volume, --global, --user=<uid>, --scope=..., --jobs=...)" >&2
+            say "error: unknown option '$arg' (use --check, --enable, --debug, --list, --status, --gap, --restore-plan, --audit, --print-volume, --global, --user=<uid>)" >&2
             exit 1
             ;;
     esac
 done
-
-# No --scope: reuse the installer's saved choice, else everything.
-if [[ -z "$scope" && -r "$SCOPE_FILE" ]]; then
-    scope=$(tr -d '[:space:]' < "$SCOPE_FILE")
-fi
-case "$scope" in
-    all|screentime|family|signout|everything|custom) ;;
-    *) scope=all ;;
-esac
 
 # Per-account mode when it was asked for, or when the installer saved it.
 if [[ "$force_global" -eq 0 && -z "$user_uid" && -r "$MODE_FILE" ]] \
@@ -163,16 +133,16 @@ fi
 user_mode=0
 [[ -n "$user_uid" ]] && user_mode=1
 
-# Load one patch file into LABEL/KIND/TITLE/BUNDLE/EXEC/SCOPES/SIMPLE/DETAIL,
+# Load one patch file into LABEL/KIND/TITLE/BUNDLE/EXEC/SIMPLE/DETAIL,
 # plus PLIST (the launchd file's name, which defaults to the label).
 # The variables are cleared first so a short file cannot inherit the previous
 # file's values, and a missing one is a hard error rather than a silent skip.
 load_patch() {
-    LABEL=""; KIND=""; TITLE=""; BUNDLE=""; EXEC=""; SCOPES=""; SIMPLE=""; DETAIL=""; PLIST=""
+    LABEL=""; KIND=""; TITLE=""; BUNDLE=""; EXEC=""; SIMPLE=""; DETAIL=""; PLIST=""
     # shellcheck disable=SC1090
     . "$1" >/dev/null 2>&1 || { say "error: cannot read $1" >&2; exit 1; }
-    [[ -n "$LABEL" && -n "$KIND" && -n "$SCOPES" ]] \
-        || { say "error: $1 is missing LABEL, KIND or SCOPES" >&2; exit 1; }
+    [[ -n "$LABEL" && -n "$KIND" ]] \
+        || { say "error: $1 is missing LABEL or KIND" >&2; exit 1; }
     PLIST="${PLIST:-$LABEL}"
 }
 
@@ -209,39 +179,23 @@ no_patches() {
     exit 1
 }
 
-# "<kind> <label>" for every patch in a scope, in file order. `custom` is the
-# user's own pick, saved by the installer in JOBS_FILE.
+# "<kind> <label>" for every patch, in file order.
 job_pairs() {
-    local f want=""
+    local f
     [[ ${#PATCH_FILES[@]} -gt 0 ]] || no_patches
-    if [[ "$1" == custom ]]; then
-        if [[ -n "${cli_jobs:-}" ]]; then
-            want=" $(printf '%s' "$cli_jobs" | tr ',' '\n' | sed '/^$/d' | tr '\n' ' ') "
-        else
-            [[ -r "$JOBS_FILE" ]] || {
-                say "error: no manual selection saved in $JOBS_FILE" >&2
-                exit 1
-            }
-            want=" $(tr -d '[:blank:]' < "$JOBS_FILE" | sed '/^$/d' | tr '\n' ' ') "
-        fi
-    fi
     for f in "${PATCH_FILES[@]}"; do
         load_patch "$f"
-        if [[ "$1" == custom ]]; then
-            case "$want" in *" $LABEL "*) printf '%s %s\n' "$KIND" "$LABEL" ;; esac
-        else
-            case " $SCOPES " in *" $1 "*) printf '%s %s\n' "$KIND" "$LABEL" ;; esac
-        fi
+        printf '%s %s\n' "$KIND" "$LABEL"
     done
 }
 
-# --list: the whole catalogue, read-only, no root. What the terminal app and the
-# README's patch table are both built from.
+# --list: the whole catalogue, read-only, no root. What the README's patch table
+# is built from.
 if [[ "$list" -eq 1 ]]; then
     [[ ${#PATCH_FILES[@]} -gt 0 ]] || no_patches
     for f in "${PATCH_FILES[@]}"; do
         load_patch "$f"
-        printf '%s\t%s\t%s\t%s\n' "$KIND" "$LABEL" "$SCOPES" "$TITLE"
+        printf '%s\t%s\t%s\n' "$KIND" "$LABEL" "$TITLE"
     done
     exit 0
 fi
@@ -377,7 +331,7 @@ if [[ "$user_mode" -eq 0 && "$enable" -eq 0 && "$check" -eq 0 && "$status" -eq 0
     audit_unknown
 fi
 
-JOB_PAIRS="$(job_pairs "$scope")"
+JOB_PAIRS="$(job_pairs)"
 
 # Per-account mode uses launchd's own override store: one "disabled" or
 # "enabled" per label per GUI domain, independent of the plist. That is the only
@@ -394,7 +348,7 @@ user_override_state() {   # uid -> "label<TAB>disabled|enabled"
 user_is_disabled() {   # uid label
     [[ "$(user_override_state "$1" | awk -F'\t' -v l="$2" '$1 == l { print $2; exit }')" == disabled ]]
 }
-user_agents() {   # per-session jobs in scope that this Mac actually has
+user_agents() {   # per-session jobs in the catalogue that this Mac actually has
     local kind label plist
     while read -r kind label; do
         [[ "$kind" == agent ]] || continue
@@ -403,35 +357,18 @@ user_agents() {   # per-session jobs in scope that this Mac actually has
     done <<<"$JOB_PAIRS"
 }
 # Per-account mode leaves the shared system daemons running. This is the one
-# place that decides which limits stay reachable, from the selected patch
-# entries. install.sh, mstr status and the patch script all read this output.
+# place that decides which limits stay reachable. install.sh, mstr status and
+# the patch script all read this output.
 gap_lines() {
-    local has_remote_agent=0 show_family=0 show_remote=0 family_note=""
     if printf '%s\n' "$JOB_PAIRS" | grep -qx 'agent com.apple.RemoteManagementAgent'; then
-        has_remote_agent=1
+        printf '%s\n' '  RemoteManagementAgent is off, so user-scope declarations do not apply.'
     fi
     if printf '%s\n' "$JOB_PAIRS" | grep -qx 'daemon com.apple.familycontrols'; then
-        show_family=1
-    elif [[ "$scope" == screentime ]]; then
-        # Screen Time Content & Privacy settings can be stored as legacy
-        # com.apple.familycontrols.contentfilter managed preferences.
-        show_family=1
-        family_note=" (not in this scope)"
-    fi
-    if printf '%s\n' "$JOB_PAIRS" | grep -qx 'daemon com.apple.remotemanagementd'; then
-        show_remote=1
-    fi
-    if [[ "$show_family" -eq 1 ]]; then
-        printf 'com.apple.familycontrols%s: legacy Family Controls limits can still apply\n' "$family_note"
+        printf 'com.apple.familycontrols: legacy Family Controls limits can still apply\n'
         printf '  (web content filters, app allow/deny lists, time allowances, curfews, App Store and media restrictions).\n'
     fi
-    if [[ "$show_remote" -eq 1 ]]; then
+    if printf '%s\n' "$JOB_PAIRS" | grep -qx 'daemon com.apple.remotemanagementd'; then
         printf '%s\n' 'com.apple.remotemanagementd: declarations still sync and store.'
-        if [[ "$has_remote_agent" -eq 1 ]]; then
-            printf '%s\n' '  RemoteManagementAgent is off, so user-scope declarations do not apply.'
-        else
-            printf '%s\n' '  RemoteManagementAgent is not in this pick, so user-scope declarations can still apply.'
-        fi
     fi
 }
 
@@ -478,17 +415,17 @@ record_orig() {   # label value -- first write wins, never overwrites
     chmod 644 "$ORIG_FILE" 2>/dev/null || true
 }
 
-# Called once, before the first patch: the state every job in scope was in
+# Called once, before the first patch: the state every job was in
 # beforehand, so uninstall restores that and not something else. On a Mac where
-# MSTR has clearly run before (a saved scope or state), a job that is already
+# MSTR has clearly run before (a saved state), a job that is already
 # Disabled is assumed to be MSTR's own work, so uninstall can still turn it on.
 snapshot_orig() {
     local job label value prior=0 have
     [[ "$(id -u)" -eq 0 ]] || return 0
-    [[ -e "$ORIG_FILE" || -r "$SCOPE_FILE" || -r "$STATE_FILE" ]] && prior=1
+    [[ -e "$ORIG_FILE" || -r "$STATE_FILE" ]] && prior=1
     [[ -e "$ORIG_FILE" ]] || : > "$ORIG_FILE" 2>/dev/null || return 0
     # Incremental: a label added by the catalogue after the first run (or a
-    # wider scope later) is recorded too, and an existing row is never changed.
+    # disabled already) is recorded too, and an existing row is never changed.
     have=" $(awk -F'\t' '{print $1}' "$ORIG_FILE" 2>/dev/null | tr '\n' ' ') "
     for job in $(jobs); do
         label=$(label_for_plist "$(basename "$job" .plist)")
@@ -502,19 +439,13 @@ snapshot_orig() {
     debug "recorded original state for $(wc -l < "$ORIG_FILE" | tr -d ' ') job(s) in $ORIG_FILE"
 }
 
-pause_until() {
-    [[ -r "$PAUSE_FILE" ]] || return 0
-    tr -dc '0-9' < "$PAUSE_FILE" || true
-}
-paused_now()  { local u; u=$(pause_until); [[ -n "$u" ]] && [[ "$(date +%s)" -lt "$u" ]]; }
-
 # pending=1 means a sealed snapshot is waiting for the next boot. Cleared only
 # once the running snapshot is in the wanted state, which is the accurate answer
 # to "did the reboot land?".
 write_state() {
     local pending="$1"
     [[ "$(id -u)" -eq 0 ]] || return 0
-    printf 'pending=%s\nsealed=%s\nscope=%s\n' "$pending" "$(date +%s)" "$scope" \
+    printf 'pending=%s\nsealed=%s\n' "$pending" "$(date +%s)" \
         > "$STATE_FILE.tmp" 2>/dev/null || return 0
     chmod 644 "$STATE_FILE.tmp" 2>/dev/null || true
     chown root:wheel "$STATE_FILE.tmp" 2>/dev/null || true
@@ -533,7 +464,7 @@ if [[ "$debug_enabled" -eq 1 ]]; then
     PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '
     set -x
 fi
-debug "args=[$*] scope=$scope shell=$BASH_VERSION uid=$(id -u)"
+debug "args=[$*] shell=$BASH_VERSION uid=$(id -u)"
 
 # Jobs this macOS actually ships, as "<dir>/<name>" relative to /System/Library.
 # A release that drops or renames one is handled by skipping it -- no globbing
@@ -576,16 +507,16 @@ jobs_needing() {   # root mode(enable|patch) jobs (newline-separated)
 
 # --gap: body lines for the limits that can still apply in per-account mode.
 # Read-only and root-free; install.sh and mstr format these lines. It depends
-# only on the catalogue and scope, not on which job files this Mac has.
+# only on the catalogue, not on which job files this Mac has.
 if [[ "$gap" -eq 1 ]]; then
     gap_lines
     exit 0
 fi
 
 present=$(jobs)
-debug "jobs present [$scope]: [${present//$'\n'/ }]"
+debug "jobs present: [${present//$'\n'/ }]"
 if [[ -z "$present" ]]; then
-    say "error: no jobs found for scope '$scope' in $SYS_LIBRARY" >&2
+    say "error: no Screen Time jobs found in $SYS_LIBRARY" >&2
     exit 1
 fi
 for job in $present; do
@@ -612,8 +543,8 @@ if [[ "$restore_plan" -eq 1 ]]; then
     exit 0
 fi
 
-# --status: one row per service, tab-separated, for the terminal app:
-#   kind  label  title  bundle  exec  scopes  simple  detail  present  disabled  inPlan
+# --status: one row per service, tab-separated, for mstr status:
+#   kind  label  title  bundle  exec  simple  detail  present  disabled  inPlan
 # Read-only and root-free; it says nothing `--check` could not.
 if [[ "$status" -eq 1 ]]; then
     plan_names=" $(printf '%s\n' "$JOB_PAIRS" | awk '{print $2}' | tr '\n' ' ') "
@@ -630,8 +561,8 @@ if [[ "$status" -eq 1 ]]; then
         fi
         inplan=0
         case " $plan_names " in *" $LABEL "*) inplan=1 ;; esac
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-            "$KIND" "$LABEL" "$TITLE" "$BUNDLE" "$EXEC" "$SCOPES" \
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+            "$KIND" "$LABEL" "$TITLE" "$BUNDLE" "$EXEC" \
             "$SIMPLE" "$DETAIL" "$p" "$dis" "$inplan"
     done
     exit 0
@@ -650,7 +581,7 @@ sip_off_for_launchd() {
 if [[ "$user_mode" -eq 1 ]]; then
     user_labels=$(user_agents)
     if [[ -z "$user_labels" ]]; then
-        say "error: no per-session services found for scope '$scope'" >&2
+        say "error: no per-session services found" >&2
         exit 1
     fi
     user_count=$(printf '%s\n' "$user_labels" | grep -c .)
@@ -677,20 +608,15 @@ if [[ "$user_mode" -eq 1 ]]; then
             launchctl bootstrap "gui/$user_uid" "$AGENT_DIR/$(plist_name_for "$label").plist" >/dev/null 2>&1 || true
         done <<<"$user_labels"
         if user_all_enabled; then
-            say "re-enabled $user_count per-session service(s) for gui/$user_uid [$scope]"
+            say "re-enabled $user_count per-session service(s) for gui/$user_uid"
             write_state 0
             exit 0
         fi
         say "error: launchd still has services disabled for gui/$user_uid" >&2
         exit 1
     fi
-    if paused_now; then
-        say "paused until $(date -r "$(pause_until)" '+%Y-%m-%d %H:%M'); leaving them enabled for gui/$user_uid [$scope]"
-        per_account_gap_report
-        exit 0
-    fi
     if user_all_disabled; then
-        say "already off for gui/$user_uid [$scope]; nothing to do"
+        say "already off for gui/$user_uid; nothing to do"
         per_account_gap_report
         write_state 0
         exit 0
@@ -708,7 +634,7 @@ if [[ "$user_mode" -eq 1 ]]; then
         fi
     done <<<"$user_labels"
     write_state 0
-    say "switched off $user_count per-session service(s) for gui/$user_uid [$scope]"
+    say "switched off $user_count per-session service(s) for gui/$user_uid"
     per_account_gap_report
     exit 0
 fi
@@ -727,21 +653,14 @@ fi
 # session looks fine: that is exactly the case a stale seal hides.
 if [[ -z "$todo" ]] && ! grep -q '^pending=1' "$STATE_FILE" 2>/dev/null; then
     if [[ "$enable" -eq 1 ]]; then
-        say "already enabled in the running snapshot; nothing to do [$scope] (no reboot needed)"
+        say "already enabled in the running snapshot; nothing to do (no reboot needed)"
     else
-        say "already patched in the running snapshot; nothing to do [$scope] (no reboot needed)"
+        say "already patched in the running snapshot; nothing to do (no reboot needed)"
     fi
     write_state 0
     exit 0
 fi
 live_todo="$todo"
-
-# Paused on purpose: leave everything enabled until the stamp expires. The boot
-# daemon checks this too, so a reboot in the middle of a pause does not undo it.
-if [[ "$enable" -eq 0 ]] && paused_now; then
-    say "paused until $(date -r "$(pause_until)" '+%Y-%m-%d %H:%M'); leaving the jobs enabled [$scope]"
-    exit 0
-fi
 
 # One-time record of what this Mac looked like before the first patch.
 [[ "$enable" -eq 0 ]] && snapshot_orig
@@ -779,10 +698,10 @@ debug "needs attention on $SYSTEM_DEV: [${todo//$'\n'/ }]"
 if [[ -z "$todo" ]]; then
     if [[ -z "$live_todo" ]]; then
         write_state 0
-        say "the volume already matches the plan; nothing to seal [$scope] (no reboot needed)"
+        say "the volume already matches the plan; nothing to seal (no reboot needed)"
     else
         write_state 1
-        say "the volume is already patched; the running snapshot still needs the reboot [$scope]"
+        say "the volume is already patched; the running snapshot still needs the reboot"
     fi
     exit 0
 fi
@@ -860,7 +779,7 @@ debug "snapshots on $SYSTEM_DEV: $(diskutil apfs listSnapshots "$SYSTEM_DEV" 2>&
 write_state 1
 
 if [[ "$enable" -eq 1 ]]; then
-    say "re-enabled $changed job(s) [$scope]; new boot snapshot sealed -- reboot once to boot it"
+    say "re-enabled $changed job(s); new boot snapshot sealed -- reboot once to boot it"
 else
-    say "patched $changed job(s) [$scope]; new boot snapshot sealed -- reboot once to boot it"
+    say "patched $changed job(s); new boot snapshot sealed -- reboot once to boot it"
 fi

@@ -2,109 +2,62 @@
 #
 # mstr -- MSTR from any terminal.
 #
-# Installed to /usr/local/bin/mstr by install.sh, next to the terminal app in
-# /Library/Scripts, so it keeps working if the clone is moved or deleted.
+# Installed to /usr/local/bin/mstr by install.sh, so it keeps working if the
+# clone is moved or deleted.
 #
-#   mstr                   open the terminal app (install.sh --ui does the same)
-#   sudo mstr apply        switch off the saved scope again
-#   mstr apply --dry-run   preview services, files, snapshot and reboot;
-#                          no root, no changes
-#   sudo mstr apply --jobs=com.apple.ScreenTimeAgent,com.apple.familycircled
-#                          switch off exactly those services
-#   sudo mstr pause 2h     re-enable everything now, re-apply automatically at
-#                          the expiry (30m, 2h, 1d, 90s)
-#   sudo mstr resume       end a pause early
-#   mstr ios               write the iPhone/iPad profile to ~/Desktop (it acts
-#                          only on a supervised iPhone or iPad)
-#   mstr status            one screen: mode, scope, patch state, audit result
-#   mstr diagnose          redacted report for sharing: system, security,
-#                          mode, scope, unknown jobs and recent log lines
-#   mstr --log             last lines of the boot daemon log and its state
+#   mstr status            one screen: mode, patch state and every service
+#   sudo mstr apply        switch Screen Time off again for the saved mode
+#   mstr ios [options]     write the iPhone/iPad Screen Time-off profile
+#   mstr --list-jobs       the 12 services MSTR switches off
+#   mstr --help            this text
 #
-# mstr changes this Mac only. Other Macs are not touched. An iPhone or iPad is
-# changed only if you install the profile mstr ios writes, on a supervised one.
+# MSTR changes this Mac only. An iPhone or iPad is changed only if you install
+# the profile mstr ios writes, and only when the device is supervised.
 #
 # Exit codes: 0 = done, 1 = error (including "needs root").
 
 set -uo pipefail
 
 PREFS="${MSTR_PREFS:-/Library/Preferences}"
-SCOPE_FILE="$PREFS/com.disable-screentime.scope"
-JOBS_FILE="$PREFS/com.disable-screentime.jobs"
 STATE_FILE="$PREFS/com.disable-screentime.state"
-ORIG_FILE="$PREFS/com.disable-screentime.orig"
-PAUSE_FILE="$PREFS/com.disable-screentime.pause"
 MODE_FILE="$PREFS/com.disable-screentime.mode"
 UID_FILE="$PREFS/com.disable-screentime.uid"
-RESUME_LABEL=com.disable-screentime.resume
-# MSTR_LAUNCHDAEMONS moves the expiry job, so tests/ can exercise the whole
-# path without writing into the real /Library.
-LAUNCHD_DIR="${MSTR_LAUNCHDAEMONS:-/Library/LaunchDaemons}"
-RESUME_PLIST="$LAUNCHD_DIR/$RESUME_LABEL.plist"
-DAEMON_LABEL=com.disable-screentime
-# MSTR_LOG_FILE moves the log, so tests/ can read a fixture.
-LOG_FILE="${MSTR_LOG_FILE:-/var/log/disable-screentime.log}"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB=/Library/Scripts/disable-screentime.sh
-TUI=/Library/Scripts/mstr-tui.sh
 IOS=/Library/Scripts/mstr-ios.sh
-# Run straight from a clone (bin/mstr) and that clone's files are used, so the
-# command behaves like the code next to it. Installed at /usr/local/bin/mstr,
-# ../lib does not exist and the /Library copies are used.
+# Run straight from a clone (bin/mstr) and the clone's files are used.
 if [[ -f "$HERE/../lib/disable-screentime.sh" ]]; then
     LIB="$(cd "$HERE/.." && pwd)/lib/disable-screentime.sh"
-fi
-# Patch files ship next to the library in a clone, and in /Library/Scripts/patches
-# when installed; the library finds its own, this is for the apply preview.
-PATCHES_DIR=""
-for d in ${MSTR_PATCHES:-} "$(dirname "$LIB")/patches" "$HERE/../patches" /Library/Scripts/patches; do
-    if [[ -d "$d" ]]; then PATCHES_DIR="$d"; break; fi
-done
-if [[ -f "$HERE/../lib/mstr-tui.sh" ]]; then
-    TUI="$(cd "$HERE/.." && pwd)/lib/mstr-tui.sh"
 fi
 if [[ -f "$HERE/../lib/mstr-ios.sh" ]]; then
     IOS="$(cd "$HERE/.." && pwd)/lib/mstr-ios.sh"
 fi
-# The expiry job has to call a path that still exists at that minute: this copy
-# of the command when it is not the installed one, so a pause started from a
-# clone does not schedule a job pointing at a file that was never installed.
-SELF="${BASH_SOURCE[0]}"
-case "$SELF" in /*) ;; *) SELF="$PWD/$SELF" ;; esac
-[[ -f "$SELF" ]] || SELF=/usr/local/bin/mstr
 
 red()   { printf '\033[31m%s\033[0m\n' "$1"; }
 green() { printf '\033[32m%s\033[0m\n' "$1"; }
-blue()  { printf '\033[34m%s\033[0m\n' "$1"; }
 dim()   { printf '\033[2m%s\033[0m\n' "$1"; }
 
 usage() {
     cat <<'EOF'
-mstr -- see and control what MSTR has switched off.
+mstr -- remove Screen Time on this Mac, and make the iPhone/iPad profile.
 
-  mstr                     open the terminal app
-  sudo mstr apply          apply the saved scope now
-  mstr apply --dry-run     preview services, files, snapshot and reboot;
-                           no root, no changes
-  sudo mstr apply --jobs=a,b
-                           apply exactly these services (see mstr --list-jobs)
-  sudo mstr pause 2h       re-enable everything for 2h, then re-apply itself
-  mstr pause 2h --dry-run  show what that would do, change nothing
-  sudo mstr resume         end a pause early
-  mstr ios                 write the iPhone/iPad profile, ready to AirDrop
-  mstr ios --out=FILE      write it somewhere else
-  mstr status              mode, scope, patch state, pause and unknown jobs
-  mstr diagnose            report for sharing: system, security, mode, scope,
-                           unknown jobs and recent log (personal data hidden)
-  mstr --log               boot daemon log and state
-  mstr --list-jobs         every service, its scopes and what it is
+  mstr status              mode, patch state, reboot owed and every service
+  sudo mstr apply          switch Screen Time off again for the saved mode
+  mstr ios                 write the iPhone/iPad profile to ~/Desktop
+  mstr ios --out=FILE      write the profile somewhere else
+  mstr ios --lock          the profile cannot be removed on the device
+  mstr ios --removable     Settings can remove the profile (default)
+  mstr ios --print         write the profile to stdout
+  mstr --list-jobs         every service MSTR switches off
   mstr --help              this text
 
 Notes:
-  mstr changes this Mac only. Other Macs are not touched.
-  An iPhone or iPad is changed only if you install the profile from mstr ios,
-  and only when the device is supervised. Cloud settings are never changed.
+  MSTR changes this Mac only. Other Macs are not touched.
+  An iPhone or iPad is changed only if you install the profile mstr ios writes,
+  and only when the device is supervised. The profile switches Screen Time off;
+  it does not stop erasing the device or actions that ask for the Screen Time
+  passcode, which come from iCloud.
 EOF
 }
 
@@ -112,15 +65,6 @@ need_root() {
     [[ "$(id -u)" -eq 0 ]] && return 0
     red "This needs root: sudo mstr $*"
     exit 1
-}
-
-saved_scope() {
-    local s=""
-    [[ -r "$SCOPE_FILE" ]] && s=$(tr -d '[:space:]' < "$SCOPE_FILE" 2>/dev/null || true)
-    case "$s" in
-        all|screentime|family|signout|everything|custom) printf '%s' "$s" ;;
-        *) printf 'all' ;;
-    esac
 }
 
 saved_mode() {
@@ -135,134 +79,26 @@ saved_uid() {
     printf '%s' "$u"
 }
 
-# Per-account mode cannot switch off the shared system daemons. The patch
-# library owns the scope rules and wording; these helpers format its --gap
-# output for status and for the apply preview.
-gap_body() {   # scope manual_jobs
-    local sc="$1"
-    local manual="${2:-}"
-    local args=(--gap --scope="$sc")
-    [[ -f "$LIB" ]] || return 0
-    if [[ "$sc" == custom && -n "$manual" ]]; then
-        args+=("--jobs=$(printf '%s' "$manual" | tr '\n' ',')")
-    fi
-    bash "$LIB" "${args[@]}" 2>/dev/null || true
-}
-
-show_status_gap() {   # scope manual_jobs
-    local body line
-    body=$(gap_body "$1" "${2:-}")
-    [[ -n "$body" ]] || return 0
-    printf 'gap:     shared system daemons stay on; MSTR cannot stop them for one account:\n'
-    while IFS= read -r line; do
-        [[ -n "$line" ]] && printf '         %s\n' "$line"
-    done <<<"$body"
-}
-
-show_dry_run_gap() {   # scope manual_jobs
-    local body line
-    body=$(gap_body "$1" "${2:-}")
-    [[ -n "$body" ]] || return 0
-    printf '\nPer-account gap\n'
-    printf '  These shared system daemons stay running. MSTR cannot switch them off for one account.\n'
-    while IFS= read -r line; do
-        [[ -n "$line" ]] && printf '  %s\n' "$line"
-    done <<<"$body"
-}
-
-# Per-account mode acts through gui/<uid> overrides; without this every command
-# here would fall back to the system-wide sealed patch.
-user_arg() {
-    local m u
-    m=$(saved_mode)
-    u=$(saved_uid)
-    [[ "$m" == user && -n "$u" ]] && printf '%s' "--user=$u"
-}
-
-duration_seconds() {
-    local d="${1:-}"
-    case "$d" in
-        *s) [[ "${d%s}" =~ ^[0-9]+$ ]] && echo "$(( ${d%s} ))" ;;
-        *m) [[ "${d%m}" =~ ^[0-9]+$ ]] && echo "$(( ${d%m} * 60 ))" ;;
-        *h) [[ "${d%h}" =~ ^[0-9]+$ ]] && echo "$(( ${d%h} * 3600 ))" ;;
-        *d) [[ "${d%d}" =~ ^[0-9]+$ ]] && echo "$(( ${d%d} * 86400 ))" ;;
-        *)  [[ "$d" =~ ^[0-9]+$ ]] && echo "$d" ;;
-    esac
-}
-
-write_pref() {   # value file
-    printf '%s\n' "$1" > "$2" || { red "could not write $2"; exit 1; }
-    chmod 644 "$2" 2>/dev/null || true
-    chown root:wheel "$2" 2>/dev/null || true
-}
-
-# Last lines from the per-account login agent in the unified log. The login
-# helper sends each line through logger with this tag, so the query finds our
-# lines and not other processes.
-unified_log_lines() {
-    local n="${1:-25}"
-    log show --last 1h \
-        --predicate 'process == "logger" AND eventMessage CONTAINS "disable-screentime-login"' \
-        --style compact 2>/dev/null | tail -n +2 | tail -n "$n" || true
-}
-
-show_log() {
-    local state lines
-    if [[ "$(saved_mode)" == user ]]; then
-        dim "per-account mode for uid $(saved_uid): no boot daemon, no MSTR log file"
-        lines=$(unified_log_lines 25)
-        if [[ -n "$lines" ]]; then
-            dim "unified log (last 25 lines)"
-            printf '%s\n' "$lines"
-        else
-            dim "no login agent lines in the unified log yet"
-        fi
-        dim "read it with:"
-        dim "  log show --last 1h --predicate 'process == \"logger\" AND eventMessage CONTAINS \"disable-screentime-login\"'"
-    else
-        state=$(launchctl print "system/$DAEMON_LABEL" 2>/dev/null \
-            | awk -F' = ' '/last exit code/ { print "last exit " $2; exit }')
-        dim "daemon ${state:-not loaded}"
-        if [[ -f "$LOG_FILE" ]]; then
-            dim "$LOG_FILE (last 25 lines)"
-            tail -n 25 "$LOG_FILE"
-        else
-            dim "no log at $LOG_FILE yet"
-        fi
-    fi
-    if [[ -f "$STATE_FILE" ]]; then
-        dim "$(sed 's/^/  /' "$STATE_FILE")"
-        grep -q '^pending=1' "$STATE_FILE" 2>/dev/null && red "reboot pending: a sealed snapshot is waiting"
-    fi
-    if [[ -f "$PAUSE_FILE" ]]; then
-        dim "paused until $(date -r "$(tr -dc '0-9' < "$PAUSE_FILE")" '+%Y-%m-%d %H:%M' 2>/dev/null)"
-    fi
-}
-
-# One screen with the answers people ask for: which mode, which scope, is the
-# patch in this boot, is a reboot owed, is a pause on, and has a macOS update
-# added a Screen Time job MSTR has no record of. Read-only, no root.
 do_status() {
-    local mode scope msg audit_out n uarg
+    local mode uid audit_out n msg
     mode=$(saved_mode)
     [[ -n "$mode" ]] || mode=global
-    scope=$(saved_scope)
-    uarg=$(user_arg)
     if [[ "$mode" == user ]]; then
-        printf 'mode:    per-account (uid %s)\n' "$(saved_uid)"
+        uid=$(saved_uid)
+        printf 'mode:    per-account (uid %s)\n' "$uid"
     else
         printf 'mode:    system-wide (every account)\n'
     fi
-    printf 'scope:   %s\n' "$scope"
-    if [[ "$mode" == user ]]; then
-        show_status_gap "$scope" ""
-        if [[ -n "$uarg" ]] && bash "$LIB" "$uarg" --check --scope="$scope" >/dev/null 2>&1; then
+    if [[ ! -f "$LIB" ]]; then
+        printf 'patch:   cannot check (the patch script is missing)\n'
+    elif [[ "$mode" == user ]]; then
+        if [[ -n "$uid" ]] && bash "$LIB" --user="$uid" --check >/dev/null 2>&1; then
             printf 'patch:   applied for this account\n'
         else
             printf 'patch:   not applied for this account\n'
         fi
     else
-        if bash "$LIB" --global --check --scope="$scope" >/dev/null 2>&1; then
+        if bash "$LIB" --global --check >/dev/null 2>&1; then
             printf 'patch:   applied in the running snapshot\n'
         else
             printf 'patch:   not applied in the running snapshot\n'
@@ -273,743 +109,69 @@ do_status() {
     else
         printf 'reboot:  not needed\n'
     fi
-    if [[ -f "$PAUSE_FILE" ]]; then
-        printf 'pause:   until %s\n' "$(date -r "$(tr -dc '0-9' < "$PAUSE_FILE")" '+%Y-%m-%d %H:%M' 2>/dev/null)"
-    else
-        printf 'pause:   none\n'
-    fi
-    audit_out=$(bash "$LIB" --audit 2>/dev/null || true)
-    if [[ -n "$audit_out" ]]; then
-        n=$(printf '%s\n' "$audit_out" | grep -c .)
-        printf 'audit:   %s unknown job(s) still running (update MSTR):\n' "$n"
-        while IFS=$'\t' read -r msg _; do
-            [[ -n "$msg" ]] && printf '         %s\n' "$msg"
-        done <<<"$audit_out"
-    else
-        printf 'audit:   no unknown Screen Time jobs\n'
-    fi
-}
-
-sip_state() {
-    local s
-    s=$(csrutil status 2>/dev/null || true)
-    if grep -qi '^System Integrity Protection status:[[:space:]]*disabled' <<<"$s" \
-       || grep -qi 'Filesystem Protections:[[:space:]]*disabled' <<<"$s"; then
-        printf 'disabled'
-    elif grep -qi '^System Integrity Protection status:[[:space:]]*enabled' <<<"$s" \
-         || grep -qi 'Filesystem Protections:[[:space:]]*enabled' <<<"$s"; then
-        printf 'enabled'
-    else
-        printf 'unknown'
-    fi
-}
-
-authenticated_root_state() {
-    local s
-    s=$(csrutil authenticated-root status 2>/dev/null || true)
-    if grep -qi 'Authenticated Root status:[[:space:]]*disabled' <<<"$s"; then
-        printf 'disabled'
-    elif grep -qi 'Authenticated Root status:[[:space:]]*enabled' <<<"$s"; then
-        printf 'enabled'
-    else
-        printf 'unknown'
-    fi
-}
-
-filevault_state() {
-    local s
-    s=$(fdesetup status 2>/dev/null || true)
-    if grep -qi 'FileVault is Off' <<<"$s"; then
-        printf 'off'
-    elif grep -qi 'FileVault is On' <<<"$s"; then
-        printf 'on'
-    else
-        printf 'unknown'
-    fi
-}
-
-# Hide the details that identify this Mac or its account before the report is
-# copied into a bug report. Reads stdin, writes stdout.
-redact_stream() {
-    local login full full_sudo comp host short_host local_host logins
-    login=$(id -un 2>/dev/null || true)
-    full=$(id -F 2>/dev/null || true)
-    full_sudo=""
-    if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "$login" ]]; then
-        full_sudo=$(id -F "$SUDO_USER" 2>/dev/null || true)
-    fi
-    comp=$(scutil --get ComputerName 2>/dev/null || true)
-    host=$(hostname 2>/dev/null || true)
-    local_host=$(scutil --get LocalHostName 2>/dev/null || true)
-    short_host="${host%.local}"
-    logins="$login ${SUDO_USER:-} ${USER:-}"
-    REDACT_HOME="${HOME:-}" \
-    REDACT_LOGINS="$logins" \
-    REDACT_FULL="$full" \
-    REDACT_FULL_SUDO="$full_sudo" \
-    REDACT_COMPUTER="$comp" \
-    REDACT_HOST="$host" \
-    REDACT_HOST_SHORT="$short_host" \
-    REDACT_LOCAL_HOST="$local_host" \
-    REDACT_UID="$(saved_uid)" \
-    awk '
-        function repl(s, from, to,    out, i, n) {
-            if (from == "") return s
-            n = length(from)
-            out = ""
-            while ((i = index(s, from)) > 0) {
-                out = out substr(s, 1, i - 1) to
-                s = substr(s, i + n)
-            }
-            return out s
-        }
-        function repl_word(s, word, to,    out, i, n, b, a) {
-            if (word == "") return s
-            n = length(word)
-            out = ""
-            while ((i = index(s, word)) > 0) {
-                b = (i > 1) ? substr(s, i - 1, 1) : ""
-                a = substr(s, i + n, 1)
-                if ((b == "" || b !~ /[A-Za-z0-9_]/) && (a == "" || a !~ /[A-Za-z0-9_]/)) {
-                    out = out substr(s, 1, i - 1) to
-                } else {
-                    out = out substr(s, 1, i - 1 + n)
-                }
-                s = substr(s, i + n)
-            }
-            return out s
-        }
-        {
-            line = $0
-            line = repl(line, ENVIRON["REDACT_HOME"], "<home>")
-            gsub(/\/Users\/[^\/[:space:]]+/, "<home>", line)
-            line = repl(line, ENVIRON["REDACT_COMPUTER"], "<computer>")
-            line = repl(line, ENVIRON["REDACT_HOST"], "<host>")
-            line = repl(line, ENVIRON["REDACT_LOCAL_HOST"], "<host>")
-            line = repl(line, ENVIRON["REDACT_HOST_SHORT"], "<host>")
-            line = repl(line, ENVIRON["REDACT_FULL"], "<user>")
-            line = repl(line, ENVIRON["REDACT_FULL_SUDO"], "<user>")
-            n = split(ENVIRON["REDACT_LOGINS"], names, " ")
-            for (i = 1; i <= n; i++) line = repl_word(line, names[i], "<user>")
-            uid = ENVIRON["REDACT_UID"]
-            if (uid != "") {
-                line = repl(line, "gui/" uid, "gui/<uid>")
-                line = repl(line, "--user=" uid, "--user=<uid>")
-            }
-            print line
-        }'
-}
-
-# A read-only report for a bug report. The fixed facts stay plain; log lines
-# and unknown jobs pass through redact_stream first.
-do_diagnose() {
-    local version build os_text model sip arv fv mode mode_text scope audit_out
-    local audit_rc=0 audit_ok=1 log_source log_lines empty label exe line
-
-    version=$(sw_vers -productVersion 2>/dev/null || true)
-    build=$(sw_vers -buildVersion 2>/dev/null || true)
-    if [[ -n "$version" && -n "$build" ]]; then
-        os_text="$version (build $build)"
-    elif [[ -n "$version" ]]; then
-        os_text="$version"
-    elif [[ -n "$build" ]]; then
-        os_text="(build $build)"
-    else
-        os_text="unknown"
-    fi
-    model=$(sysctl -n hw.model 2>/dev/null || true)
-    [[ -n "$model" ]] || model=unknown
-
-    mode=$(saved_mode)
-    if [[ "$mode" == user ]]; then
-        mode_text="per-account"
-    elif [[ -n "$mode" ]]; then
-        mode_text="system-wide"
-    else
-        mode_text="not recorded"
-    fi
-    if [[ -r "$SCOPE_FILE" ]]; then
-        scope=$(saved_scope)
-    else
-        scope="not recorded"
-    fi
-    sip=$(sip_state)
-    arv=$(authenticated_root_state)
-    fv=$(filevault_state)
-
-    if [[ -r "$LIB" ]]; then
-        audit_out=$(bash "$LIB" --audit 2>/dev/null) || audit_rc=$?
-        if [[ "$audit_rc" -ne 0 && -z "$audit_out" ]]; then
-            audit_ok=0
+    if [[ "$mode" == user && -f "$LIB" ]]; then
+        local gaps line
+        gaps=$(bash "$LIB" --gap 2>/dev/null || true)
+        if [[ -n "$gaps" ]]; then
+            printf 'gap:     shared system daemons stay on\n'
+            while IFS= read -r line; do
+                [[ -n "$line" ]] && printf '         %s\n' "$line"
+            done <<<"$gaps"
         fi
-    else
-        audit_out=""
-        audit_ok=0
     fi
-    [[ -n "$audit_out" ]] && audit_out=$(printf '%s\n' "$audit_out" | redact_stream)
-
-    if [[ "$mode" == user ]]; then
-        log_source="unified log (last 1h)"
-        log_lines=$(unified_log_lines 25)
-        empty="no recent login agent lines"
-    else
-        log_source="$LOG_FILE (last 25 lines)"
-        if [[ -r "$LOG_FILE" ]]; then
-            log_lines=$(tail -n 25 "$LOG_FILE" 2>/dev/null || true)
-            empty="no log lines yet"
+    if [[ -f "$LIB" ]]; then
+        audit_out=$(bash "$LIB" --audit 2>/dev/null || true)
+        if [[ -n "$audit_out" ]]; then
+            n=$(printf '%s\n' "$audit_out" | grep -c .)
+            printf 'audit:   %s unknown job(s) still running (update MSTR):\n' "$n"
+            while IFS=$'\t' read -r msg _; do
+                [[ -n "$msg" ]] && printf '         %s\n' "$msg"
+            done <<<"$audit_out"
         else
-            log_lines=""
-            empty="no log at $LOG_FILE yet"
+            printf 'audit:   no unknown Screen Time jobs\n'
         fi
-    fi
-
-    printf 'MSTR diagnosis\n'
-    printf 'Account names, home paths and the Mac name are hidden. Read it again before you share it.\n\n'
-    printf 'System\n'
-    printf '  macOS: %s\n' "$os_text"
-    printf '  Mac model: %s\n\n' "$model"
-    printf 'Security state\n'
-    printf '  SIP filesystem protections: %s\n' "$sip"
-    printf '  Authenticated Root: %s\n' "$arv"
-    printf '  FileVault: %s\n\n' "$fv"
-    printf 'MSTR mode and scope\n'
-    printf '  Mode: %s\n' "$mode_text"
-    printf '  Scope: %s\n\n' "$scope"
-    printf 'Unknown Screen Time jobs\n'
-    if [[ "$audit_ok" -eq 0 ]]; then
-        printf '  (could not check: audit did not run)\n'
-    elif [[ -n "$audit_out" ]]; then
-        while IFS=$'\t' read -r label exe; do
-            [[ -n "$label" ]] || continue
-            if [[ -n "$exe" ]]; then
-                printf '  %s (%s)\n' "$label" "$exe"
-            else
-                printf '  %s\n' "$label"
-            fi
-        done <<<"$audit_out"
-    else
-        printf '  none\n'
-    fi
-    printf '\nRecent log: %s\n' "$log_source"
-    if [[ -n "$log_lines" ]]; then
-        printf '%s\n' "$log_lines" | redact_stream | while IFS= read -r line; do
-            printf '  %s\n' "$line"
-        done
-    else
-        printf '  (%s)\n' "$empty"
-    fi
-}
-
-# label -> "kind<TAB>plist name" from the catalogue, for the System-volume
-# files a system-wide apply would edit. Own variables only.
-apply_plist_map() {
-    # shellcheck disable=SC2034 # the other values come from the sourced patch file
-    local want="$1" f LABEL="" KIND="" TITLE="" BUNDLE="" EXEC="" SCOPES="" SIMPLE="" DETAIL="" PLIST=""
-    for f in "$PATCHES_DIR"/*.patch; do
-        [[ -f "$f" ]] || continue
-        # shellcheck disable=SC1090
-        . "$f" >/dev/null 2>&1 || continue
-        if [[ "$LABEL" == "$want" ]]; then
-            printf '%s\t%s\n' "$KIND" "${PLIST:-$LABEL}"
-            return 0
-        fi
-    done
-    return 1
-}
-
-apply_print_system_plists() {   # labels...
-    local labels="$1" label map kind pname
-    while IFS= read -r label; do
-        [[ -n "$label" ]] || continue
-        if map=$(apply_plist_map "$label"); then
-            kind=${map%%$'\t'*}
-            pname=${map#*$'\t'}
-            if [[ "$kind" == daemon ]]; then
-                printf '    /System/Library/LaunchDaemons/%s.plist\n' "$pname"
-            else
-                printf '    /System/Library/LaunchAgents/%s.plist\n' "$pname"
-            fi
-        fi
-    done <<<"$labels"
-}
-
-# mstr apply --dry-run: show the plan a real apply would follow, without
-# changing anything. No root is needed and no preference or state file is written.
-do_apply_dry_run() {   # jobs scope
-    local jobs="$1" scope="$2" label kind title scopes
-    local present disabled selected_count=0 present_ok=0 need=0 shared_count=0
-    local patched=0 pending=0 pause_until=0 pause_active=0 paused_block=0 blocked=0
-    local mode_name=global uid="" status_args=() status_rows manual_jobs="" manual_list=""
-    local want_plists="" all_plists="" vol
-    local sip arv fv
-
-    uid=$(saved_uid)
-    if [[ "$(saved_mode)" == user && -n "$uid" ]]; then
-        mode_name=user
-    fi
-    if [[ "$scope" == custom && -z "$jobs" ]]; then
-        if [[ ! -r "$JOBS_FILE" ]]; then
-            red "no manual selection is saved on this Mac ($JOBS_FILE is missing)"
-            exit 1
-        fi
-        manual_jobs=$(sed '/^$/d' "$JOBS_FILE")
-        if [[ -z "$manual_jobs" ]]; then
-            red "the saved manual selection is empty ($JOBS_FILE)"
-            exit 1
-        fi
-    elif [[ -n "$jobs" ]]; then
-        manual_jobs=$(printf '%s' "$jobs" | tr ',' '\n' | sed '/^$/d')
-    fi
-    if [[ "$scope" == custom ]]; then
-        manual_list=" $(printf '%s\n' "$manual_jobs" | tr '\n' ' ') "
-    fi
-
-    if [[ -r "$PAUSE_FILE" ]]; then
-        pause_until=$(tr -dc '0-9' < "$PAUSE_FILE" 2>/dev/null || true)
-        if [[ -n "$pause_until" && "$(date +%s)" -lt "$pause_until" ]]; then pause_active=1; fi
-    fi
-    if grep -q '^pending=1' "$STATE_FILE" 2>/dev/null; then pending=1; fi
-
-    if [[ ! -f "$LIB" ]]; then
-        red "the patch script is missing: $LIB (run install.sh again)"
-        exit 1
-    fi
-    status_args=(--status --scope=all)
-    if [[ "$mode_name" == user ]]; then
-        status_args+=(--user="$uid")
-    else
-        status_args+=(--global)
-    fi
-    if ! status_rows=$(bash "$LIB" "${status_args[@]}" 2>/dev/null) || [[ -z "$status_rows" ]]; then
-        red "could not read the service plan from $LIB"
-        exit 1
-    fi
-
-    while IFS=$'\t' read -r kind label title _ _ scopes _ _ present disabled _; do
-        [[ -n "$label" ]] || continue
-        if [[ "$scope" == custom ]]; then
-            case "$manual_list" in *" $label "*) ;; *) continue ;; esac
+        echo
+        if [[ "$mode" == user && -n "$uid" ]]; then
+            bash "$LIB" --status --user="$uid" \
+                | awk -F'\t' '{ printf "  %-34s %s\n", $2, ($10 == 1 ? "off" : "on") }'
         else
-            case " $scopes " in *" $scope "*) ;; *) continue ;; esac
-        fi
-        selected_count=$((selected_count + 1))
-        if [[ "$present" == 1 && ( "$mode_name" == global || "$kind" == agent ) ]]; then
-            present_ok=$((present_ok + 1))
-            if [[ "$mode_name" == global ]]; then all_plists="$all_plists$label"$'\n'; fi
-            if [[ "$disabled" != 1 ]]; then
-                need=1
-                if [[ "$mode_name" == global ]]; then want_plists="$want_plists$label"$'\n'; fi
-            fi
-        fi
-    done <<<"$status_rows"
-    if [[ "$selected_count" -eq 0 ]]; then
-        red "no services found for scope '$scope'"
-        exit 1
-    fi
-    if [[ "$present_ok" -gt 0 && "$need" -eq 0 ]]; then patched=1; fi
-    if [[ "$pause_active" -eq 1 ]]; then
-        if [[ "$mode_name" == user ]] || ! [[ "$patched" -eq 1 && "$pending" -eq 0 ]]; then
-            paused_block=1
+            bash "$LIB" --status --global \
+                | awk -F'\t' '{ printf "  %-34s %s\n", $2, ($10 == 1 ? "off" : "on") }'
         fi
     fi
-
-    blue "==> Dry run -- nothing will be changed"
-    echo
-    printf 'mstr apply\n'
-    if [[ "$mode_name" == user ]]; then
-        printf '  mode: per-account (uid %s)\n' "$uid"
-    else
-        printf '  mode: system-wide (every account)\n'
-    fi
-    printf '  scope: %s\n\n' "$scope"
-
-    printf 'Readiness\n'
-    sip=$(sip_state)
-    case "$sip" in
-        disabled) green "  [ok] SIP filesystem protections: disabled" ;;
-        enabled)  red "  [blocked] SIP filesystem protections are still on"; blocked=$((blocked + 1)) ;;
-        *)        dim "  [..] SIP filesystem protections: could not check" ;;
-    esac
-    if [[ "$mode_name" == user ]]; then
-        dim "  [ok] Authenticated Root and FileVault: not needed (no System volume write)"
-    else
-        arv=$(authenticated_root_state)
-        case "$arv" in
-            disabled) green "  [ok] Authenticated Root: disabled" ;;
-            enabled)  red "  [blocked] Authenticated Root is still enabled"; blocked=$((blocked + 1)) ;;
-            *)        dim "  [..] Authenticated Root: could not check" ;;
-        esac
-        fv=$(filevault_state)
-        case "$fv" in
-            off)  green "  [ok] FileVault: off" ;;
-            on)   red "  [blocked] FileVault: on"; blocked=$((blocked + 1)) ;;
-            *)    dim "  [..] FileVault: could not check" ;;
-        esac
-    fi
-    if [[ "$present_ok" -eq 0 ]]; then
-        if [[ "$mode_name" == user ]]; then
-            red "  [blocked] no selected per-session services found in the running snapshot"
-        else
-            red "  [blocked] no selected Screen Time jobs found in the running snapshot"
-        fi
-        blocked=$((blocked + 1))
-    fi
-    if [[ "$paused_block" -eq 1 ]]; then
-        dim "  [paused] MSTR is paused until $(date -r "$pause_until" '+%Y-%m-%d %H:%M'); a real run leaves the services on"
-    fi
-    if [[ "$blocked" -gt 0 ]]; then
-        red "  Fix the blocked lines above before a real run."
-        dim "  The plan below shows what a real run would do after you fix them."
-    else
-        green "  All checks passed."
-    fi
-
-    printf '\nServices (%s in plan)\n' "$selected_count"
-    while IFS=$'\t' read -r kind label title _ _ scopes _ _ present disabled _; do
-        [[ -n "$label" ]] || continue
-        if [[ "$scope" == custom ]]; then
-            case "$manual_list" in *" $label "*) ;; *) continue ;; esac
-        else
-            case " $scopes " in *" $scope "*) ;; *) continue ;; esac
-        fi
-        if [[ "$present" != 1 ]]; then
-            action="not present"
-        elif [[ "$mode_name" == user && "$kind" == daemon ]]; then
-            action="shared, stays on"
-            shared_count=$((shared_count + 1))
-        elif [[ "$disabled" == 1 ]]; then
-            action="already off"
-        elif [[ "$paused_block" -eq 1 ]]; then
-            action="paused, stays on"
-        else
-            action="switch off"
-        fi
-        printf '  %-16s %-34s %s\n' "$action" "$label" "$title"
-    done <<<"$status_rows"
-    if [[ "$mode_name" == user && "$shared_count" -gt 0 ]]; then
-        show_dry_run_gap "$scope" "$manual_jobs"
-    fi
-
-    printf '\nFiles\n'
-    if [[ -n "$jobs" ]]; then
-        printf '  %-10s %s (manual selection)\n' "write" "$JOBS_FILE"
-        printf '  %-10s %s (custom)\n' "write" "$SCOPE_FILE"
-    fi
-    if [[ "$present_ok" -eq 0 ]]; then
-        printf '  %-10s %s\n' "none" "$ORIG_FILE and $STATE_FILE (a real run would stop before patching)"
-    elif [[ "$paused_block" -eq 0 ]]; then
-        if [[ "$mode_name" == user ]]; then
-            printf '  %-10s %s (pending=0)\n' "write" "$STATE_FILE"
-        elif [[ "$patched" -eq 1 && "$pending" -eq 0 ]]; then
-            printf '  %-10s %s (pending=0)\n' "write" "$STATE_FILE"
-        elif [[ "$need" -eq 1 ]]; then
-            printf '  %-10s %s (records any missing original values)\n' "write" "$ORIG_FILE"
-            printf '  %-10s %s (pending=1)\n' "write" "$STATE_FILE"
-        else
-            printf '  %-10s %s (records any missing original values)\n' "write" "$ORIG_FILE"
-            printf '  %-10s %s (pending=0 or 1 after the volume check)\n' "write" "$STATE_FILE"
-        fi
-    else
-        printf '  %-10s %s\n' "none" "$ORIG_FILE and $STATE_FILE (paused; a real run leaves them unchanged)"
-    fi
-    if [[ "$mode_name" == global && "$present_ok" -gt 0 && "$paused_block" -eq 0 \
-          && ( "$need" -eq 1 || "$pending" -eq 1 ) ]]; then
-        printf '  %-10s %s (only if over 256 KiB)\n' "rotate" "/var/log/disable-screentime.log"
-    fi
-
-    printf '\nlaunchd\n'
-    if [[ "$mode_name" == global ]]; then
-        printf '  none: mstr apply does not load or unload launchd jobs.\n'
-    elif [[ "$present_ok" -eq 0 ]]; then
-        printf '  none: a real run would stop before changing launchd.\n'
-    elif [[ "$paused_block" -eq 1 ]]; then
-        printf '  none while paused: a real run changes no launchd overrides.\n'
-    elif [[ "$need" -eq 0 ]]; then
-        printf '  none: the selected services are already off for gui/%s.\n' "$uid"
-    else
-        printf '  per-account overrides in gui/%s:\n' "$uid"
-        while IFS=$'\t' read -r kind label title _ _ scopes _ _ present _ _; do
-            [[ -n "$label" ]] || continue
-            if [[ "$scope" == custom ]]; then
-                case "$manual_list" in *" $label "*) ;; *) continue ;; esac
-            else
-                case " $scopes " in *" $scope "*) ;; *) continue ;; esac
-            fi
-            if [[ "$present" == 1 && "$kind" == agent ]]; then
-                printf '    launchctl disable gui/%s/%s; launchctl bootout gui/%s/%s\n' \
-                    "$uid" "$label" "$uid" "$label"
-            fi
-        done <<<"$status_rows"
-    fi
-
-    printf '\nBoot snapshot\n'
-    if [[ "$mode_name" == user ]]; then
-        printf '  none: per-account mode writes no System volume files and seals no snapshot.\n'
-    elif [[ "$present_ok" -eq 0 ]]; then
-        printf '  none: a real run would stop because there are no selected jobs.\n'
-    elif [[ "$paused_block" -eq 1 ]]; then
-        printf '  none while paused: a real run leaves the services on until %s.\n' \
-            "$(date -r "$pause_until" '+%Y-%m-%d %H:%M')"
-    elif [[ "$patched" -eq 1 && "$pending" -eq 0 ]]; then
-        printf '  none: the running snapshot already has the patch.\n'
-    elif [[ "$patched" -eq 1 && "$pending" -eq 1 ]]; then
-        printf '  check the System volume; if it already matches, clear the pending reboot.\n'
-        printf '  If not, patch it and seal a new boot snapshot.\n'
-        if [[ -n "$all_plists" ]]; then
-            printf '  System volume files to check:\n'
-            apply_print_system_plists "$all_plists"
-        fi
-    else
-        if [[ "$pending" -eq 1 ]]; then
-            printf '  check the System volume; a sealed snapshot is already waiting for a reboot.\n'
-            printf '  If the volume matches, no new snapshot is needed; if not, patch it and seal one.\n'
-            if [[ -n "$all_plists" ]]; then
-                printf '  System volume files to check:\n'
-                apply_print_system_plists "$all_plists"
-            fi
-        else
-            if [[ -n "$want_plists" ]]; then
-                printf '  System volume files to set Disabled=true:\n'
-                apply_print_system_plists "$want_plists"
-            fi
-            vol=$(bash "$LIB" --print-volume 2>/dev/null || true)
-            if [[ -n "$vol" ]]; then
-                printf '  mount the System volume (%s) read-write, patch these files, then seal a new boot snapshot.\n' "$vol"
-            else
-                printf '  mount the booted System volume read-write, patch these files, then seal a new boot snapshot.\n'
-            fi
-        fi
-    fi
-
-    printf '\nReboot\n'
-    if [[ "$mode_name" == user ]]; then
-        printf '  none: per-account mode needs no reboot.\n'
-    elif [[ "$present_ok" -eq 0 ]]; then
-        printf '  none: the real run would stop before patching.\n'
-    elif [[ "$paused_block" -eq 1 ]]; then
-        printf '  none while paused: a real run stops before patching.\n'
-    elif [[ "$patched" -eq 1 && "$pending" -eq 0 ]]; then
-        printf '  none: the running snapshot is already patched.\n'
-    elif [[ "$patched" -eq 1 && "$pending" -eq 1 ]]; then
-        printf '  one reboot is already pending. A real run checks the System volume:\n'
-        printf '  it clears the pending reboot if the volume matches, or seals one more snapshot.\n'
-    elif [[ "$pending" -eq 1 ]]; then
-        printf '  one reboot is already pending; the running snapshot still needs the patch.\n'
-        printf '  A real run checks the System volume first and needs that one reboot either way.\n'
-        printf '  mstr apply will not reboot for you.\n'
-    else
-        printf '  one reboot required after sealing the new snapshot. mstr apply will not reboot for you.\n'
-    fi
-    echo
-    dim "Nothing was changed. Drop --dry-run to do it."
 }
 
 do_apply() {
-    local jobs="" scope="" label uarg dry=0
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --jobs=*)  jobs=${1#--jobs=} ;;
-            --scope=*) scope=${1#--scope=} ;;
-            --dry-run) dry=1 ;;
-            *) red "unknown option for apply: $1"; exit 1 ;;
-        esac
-        shift
-    done
-    if [[ -n "$scope" ]]; then
-        case "$scope" in
-            all|screentime|family|signout|everything|custom) ;;
-            *) red "invalid scope for apply: $scope (use all, screentime, family, signout, everything or custom)"; exit 1 ;;
-        esac
+    local mode uid
+    if [[ $# -gt 0 ]]; then
+        red "unknown option for apply: $1"
+        exit 1
     fi
     if [[ ! -f "$LIB" ]]; then
         red "the patch script is missing: $LIB (run install.sh again)"
         exit 1
     fi
-    if [[ -n "$jobs" ]]; then
-        # Fail before touching anything if a label is not in the catalogue.
-        while read -r label; do
-            [[ -n "$label" ]] || continue
-            if ! bash "$LIB" --list | cut -f2 | grep -qx "$label"; then
-                red "unknown service: $label (see mstr --list-jobs)"
-                exit 1
-            fi
-        done <<<"$(printf '%s' "$jobs" | tr ',' '\n')"
-    fi
-    if [[ "$dry" -eq 1 ]]; then
-        if [[ -z "$scope" ]]; then
-            if [[ -n "$jobs" ]]; then scope=custom; else scope=$(saved_scope); fi
-        fi
-        do_apply_dry_run "$jobs" "$scope"
-        return 0
-    fi
     need_root apply
-    if [[ -n "$jobs" ]]; then
-        printf '%s\n' "$jobs" | tr ',' '\n' | sed '/^$/d' > "$JOBS_FILE" \
-            || { red "could not write $JOBS_FILE"; exit 1; }
-        chmod 644 "$JOBS_FILE" 2>/dev/null || true
-        chown root:wheel "$JOBS_FILE" 2>/dev/null || true
-        write_pref custom "$SCOPE_FILE"
-        [[ -n "$scope" ]] || scope=custom
-    fi
-    [[ -n "$scope" ]] || scope=$(saved_scope)
-    uarg=$(user_arg)
-    bash "$LIB" ${uarg:+"$uarg"} --scope="$scope"
-}
-
-resume_plist() {   # end -- (re)load the one-shot job that runs `resume --if-due`
-    local end="$1" fire mon day hour min self_xml tmp
-    # launchd fires at the start of a minute. Aiming at the minute `end` falls in
-    # would run the job while --if-due still says "not yet" (any end with
-    # seconds), and a StartCalendarInterval job that fired early does not fire
-    # again -- the pause would never end. So aim at the first minute that is
-    # fully after the expiry.
-    fire=$(( (end / 60 + 1) * 60 ))
-    mon=$(date -r "$fire" '+%m' | sed 's/^0*//');  [[ -n "$mon"  ]] || mon=0
-    day=$(date -r "$fire" '+%d' | sed 's/^0*//');  [[ -n "$day"  ]] || day=0
-    hour=$(date -r "$fire" '+%H' | sed 's/^0*//'); [[ -n "$hour" ]] || hour=0
-    min=$(date -r "$fire" '+%M' | sed 's/^0*//');  [[ -n "$min"  ]] || min=0
-    self_xml=$(printf '%s' "$SELF" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-    tmp="$RESUME_PLIST.$$"
-    cat > "$tmp" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>$RESUME_LABEL</string>
-    <!-- let the detached __rearm helper outlive this job when it fires early -->
-    <key>AbandonProcessGroup</key>
-    <true/>
-    <key>ProgramArguments</key>
-    <array>
-        <string>/bin/bash</string>
-        <string>$self_xml</string>
-        <string>resume</string>
-        <string>--if-due</string>
-    </array>
-    <key>StartCalendarInterval</key>
-    <dict>
-        <key>Month</key><integer>$mon</integer>
-        <key>Day</key><integer>$day</integer>
-        <key>Hour</key><integer>$hour</integer>
-        <key>Minute</key><integer>$min</integer>
-    </dict>
-</dict>
-</plist>
-PLIST
-    if [[ ! -s "$tmp" ]] || ! mv -f "$tmp" "$RESUME_PLIST" 2>/dev/null; then
-        rm -f "$tmp"
-        red "could not write $RESUME_PLIST"
-        return 1
-    fi
-    chmod 644 "$RESUME_PLIST" 2>/dev/null || true
-    chown root:wheel "$RESUME_PLIST" 2>/dev/null || true
-    launchctl bootout "system/$RESUME_LABEL" >/dev/null 2>&1 || true
-    if ! launchctl bootstrap system "$RESUME_PLIST" >/dev/null 2>&1; then
-        red "launchd would not load $RESUME_LABEL"
-        return 1
-    fi
-}
-
-do_pause() {
-    local secs end scope dry=0 arg uarg
-    for arg in "$@"; do [[ "$arg" == "--dry-run" ]] && dry=1; done
-    [[ "${1:-}" == "--dry-run" ]] && shift
-    secs=$(duration_seconds "${1:-}") || secs=""
-    if [[ -z "$secs" || "$secs" -le 0 ]]; then
-        red "usage: sudo mstr pause 30m|2h|1d [--dry-run]"
-        exit 1
-    fi
-    end=$(( $(date +%s) + secs ))
-    scope=$(saved_scope)
-    if [[ "$dry" -eq 1 ]]; then
-        uarg=$(user_arg)
-        dim "would pause until $(date -r "$end" '+%Y-%m-%d %H:%M') (scope: $scope)"
-        dim "would run: bash $LIB $uarg --enable --scope=$scope"
-        dim "would schedule: $RESUME_PLIST for $(date -r "$(( (end / 60 + 1) * 60 ))" '+%Y-%m-%d %H:%M')"
-        exit 0
-    fi
-    need_root pause
-    write_pref "$end" "$PAUSE_FILE"
-    green "Paused until $(date -r "$end" '+%Y-%m-%d %H:%M') -- re-enabling [$scope] now"
-    uarg=$(user_arg)
-    if ! bash "$LIB" ${uarg:+"$uarg"} --enable --scope="$scope"; then
-        # Nothing was paused: drop the stamp so the boot daemon patches again
-        # instead of treating a failed run as a pause that never ends.
-        rm -f "$PAUSE_FILE"
-        red "could not re-enable -- no pause was started; the daemon will try again on its next run"
-        exit 1
-    fi
-    if ! resume_plist "$end"; then
-        echo
-        red "the pause is on, but no job will end it automatically."
-        red "End it by hand with: sudo mstr resume"
-        exit 1
-    fi
-    echo
-    if [[ "$(saved_mode)" == user ]]; then
-        dim "MSTR re-applies itself at the expiry (job $RESUME_LABEL); the login"
-        dim "agent respects the pause. End it early with: sudo mstr resume"
-    else
-        dim "MSTR re-applies itself at the expiry (job $RESUME_LABEL), and the boot"
-        dim "daemon respects the pause. End it early with: sudo mstr resume"
-    fi
-}
-
-do_resume() {
-    need_root resume
-    local if_due=0 end now scope uarg
-    [[ "${1:-}" == "--if-due" ]] && if_due=1
-    end=$(tr -dc '0-9' < "$PAUSE_FILE" 2>/dev/null || true)
-    now=$(date +%s)
-    if [[ "$if_due" -eq 1 ]]; then
-        if [[ -n "$end" && "$now" -lt "$end" ]]; then
-            # Fired earlier than the expiry (a clock change, or launchd running
-            # the job early): keep the pause and aim the job again. Under
-            # launchd, reloading from here would bootout this very process, so
-            # a detached helper does it after this job has exited.
-            if [[ "${XPC_SERVICE_NAME:-}" == "$RESUME_LABEL" ]]; then
-                ( sleep 1; MSTR_REARM_END="$end" /bin/bash "$SELF" __rearm ) >/dev/null 2>&1 &
-            else
-                resume_plist "$end" >/dev/null 2>&1 || true
-            fi
-            exit 0
+    mode=$(saved_mode)
+    if [[ "$mode" == user ]]; then
+        uid=$(saved_uid)
+        if [[ -z "$uid" ]]; then
+            red "per-account mode has no saved account; run install.sh again"
+            exit 1
         fi
-        # Running from the expiry job itself: a bootout here would unload the
-        # job (and kill this process) before the patch is re-applied. The plist
-        # is removed, so launchd drops it at the next boot; if the job fires
-        # again first, there is no pause stamp and it stops right here.
-        rm -f "$RESUME_PLIST" "$PAUSE_FILE"
-        [[ -n "$end" ]] || exit 0
+        bash "$LIB" --user="$uid"
     else
-        launchctl bootout "system/$RESUME_LABEL" >/dev/null 2>&1 || true
-        rm -f "$RESUME_PLIST" "$PAUSE_FILE"
+        bash "$LIB" --global
     fi
-    scope=$(saved_scope)
-    green "Resuming -- applying [$scope]"
-    uarg=$(user_arg)
-    bash "$LIB" ${uarg:+"$uarg"} --scope="$scope"
 }
 
 case "${1:-}" in
-    "")
-        exec bash "$TUI"
-        ;;
-    --help|-h|help)
-        usage
-        ;;
-    --log|log)
-        show_log
-        ;;
-    status)
+    ""|status)
         do_status
         ;;
-    diagnose)
-        do_diagnose
-        ;;
-    --list-jobs|list)
-        bash "$LIB" --list | awk -F'\t' 'BEGIN { printf "%-7s %-34s %-30s %s\n", "KIND", "LABEL", "SCOPES", "WHAT IT IS" }
-                                       { printf "%-7s %-34s %-30s %s\n", $1, $2, $3, $4 }'
+    apply)
+        shift
+        do_apply "$@"
         ;;
     ios)
         shift
@@ -1017,27 +179,22 @@ case "${1:-}" in
             red "the profile generator is missing: $IOS (run install.sh again)"
             exit 1
         fi
-        exec bash "$IOS" "$@"
+        bash "$IOS" "$@"
         ;;
-    apply)
-        shift
-        do_apply "$@"
+    --list-jobs)
+        printf '%-7s %-34s %s\n' KIND LABEL "WHAT IT IS"
+        bash "$LIB" --list | awk -F'\t' '{ printf "%-7s %-34s %s\n", $1, $2, $3 }'
         ;;
-    pause)
-        shift
-        do_pause "$@"
+    -h|--help)
+        usage
         ;;
-    resume)
-        shift
-        do_resume "$@"
-        ;;
-    __rearm)
-        need_root resume
-        if [[ -n "${MSTR_REARM_END:-}" ]]; then
-            resume_plist "$MSTR_REARM_END" >/dev/null 2>&1 || true
-        fi
+    pause|resume|diagnose|--log)
+        red "mstr $1 was removed: MSTR now only removes Screen Time and writes the iPhone/iPad profile."
+        exit 1
         ;;
     *)
-        exec bash "$TUI" "$@"
+        red "unknown command: $1"
+        usage >&2
+        exit 1
         ;;
 esac

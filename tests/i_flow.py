@@ -74,7 +74,7 @@ shutil.copy(os.path.join(repo, "install.sh"), os.path.join(pkg, "install.sh"))
 with open(os.path.join(pkg, "lib", "disable-screentime.sh"), "w") as f:
     f.write('#!/bin/bash\n'
             'case " $* " in\n'
-            '  *" --list "*) printf "agent\\tcom.apple.test\\tall\\tTest service\\n"; exit 0 ;;\n'
+            '  *" --list "*) printf "agent\\tcom.apple.test\\tTest service\\n"; exit 0 ;;\n'
             '  *" --check "*) exit 1 ;;\n'
             'esac\n'
             'exit 0\n')
@@ -113,7 +113,7 @@ if pid == 0:
 
 data = b""
 cursor = 0
-steps = [("Choose 1-2", "1"), ("Choose 1-6", "3"), ("Type yes to continue", "n")]
+steps = [("Choose 1-3", "1"), ("Choose 1-2", "1"), ("Type yes to continue", "n")]
 sent = [False] * len(steps)
 status = None
 deadline = time.time() + 25
@@ -159,8 +159,8 @@ except OSError:
 out = data.decode("utf-8", "replace")
 rc = os.waitstatus_to_exitcode(status)
 
-if b"Choose 1-2" in data and b"What should MSTR disable?" in data:
-    ok("both questions reached through the reattached terminal")
+if b"Choose 1-3" in data and b"Choose 1-2" in data:
+    ok("menu and mode question reached through the reattached terminal")
 else:
     bad("prompts did not both appear (exit %d)" % rc)
 if rc == 1 and "Cancelled -- nothing was changed" in out:

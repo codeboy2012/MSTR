@@ -34,7 +34,7 @@ PREFS="$TMP/prefs"
 mkdir -p "$SRC/lib" "$SRC/bin" "$SRC/patches" "$ROOT" "$BIN" "$PREFS"
 cp install.sh "$SRC/install.sh"
 cp bin/mstr "$SRC/bin/mstr"
-cp lib/mstr-tui.sh lib/mstr-ios.sh lib/disable-screentime-login.sh \
+cp lib/mstr-ios.sh lib/disable-screentime-login.sh \
    lib/com.disable-screentime.plist lib/com.disable-screentime.user.plist "$SRC/lib/"
 cp patches/*.patch "$SRC/patches/"
 

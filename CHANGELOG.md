@@ -6,6 +6,26 @@ known-good release stays reproducible. `tests/release_check.sh` fails unless
 `VERSION`, the top changelog heading, the git tag, and `i`'s pinned tag and
 SHA-256 agree with the release tarball.
 
+## Unreleased
+
+### Changed
+
+- MSTR is now only a Screen Time remover. The Mac patch switches off the 12
+  Screen Time services. The scope choices (Family Controls only, Screen Time
+  only, Sign Out only, Everything, Manual) and the Ask to Buy patches are
+  removed, along with the terminal app (`--ui`), `mstr pause`/`resume`/
+  `diagnose`/`--log`, `--manual` and `--jobs`. `--scope=all` is still accepted
+  for old scripts.
+- `install.sh` on a terminal now asks what to do: remove Screen Time on this
+  Mac, make a removable iPhone/iPad profile, or make a locked one. `--ios`
+  keeps the same profile options (`--out`, `--print`, `--lock`, `--removable`).
+- The iPhone/iPad profile, the README and the installer help now say plainly
+  that blocking Screen Time on an iPhone or iPad does not stop the device from
+  being erased or any other action that asks for the Screen Time passcode:
+  those come from iCloud and MSTR cannot stop them. The profile also keeps
+  Screen Time off on a supervised child/teen device even while Screen Time
+  Sharing is on, and Sign Out works on the Mac once Screen Time is off.
+
 ## v1.11.0 — 2026-12-27
 
 Release tarball `v1.11.0.tar.gz` SHA-256:

@@ -3,7 +3,7 @@
 # MSTR installer -- one command, idempotent.
 #
 #     sudo bash install.sh [--debug] [--check] [--dry-run] [--version]
-#                          [--help] [--scope=...] [--manual] [--jobs=...] [--list] [--ui]
+#                          [--help] [--list]
 #                          [--global|--per-user|--user=<uid>] [--ask-mode]
 #                          [--ios [--out=FILE|--print] [--lock|--removable]]
 #                          [--ref=<tag>] [--allow-managed]
@@ -19,11 +19,8 @@
 # Setup Assistant (no real account yet, console user _mbsetupuser): there, the
 # one-line installer reboots once the new snapshot is sealed, so it boots it.
 #
-# On an interactive run it asks what to disable -- Screen Time + Family
-# Controls (default), Family Controls only, Screen Time only, Sign Out only,
-# Everything, or Manual (one service at a time) -- and saves the answer, plus a
-# manual selection, so the boot daemon re-applies the same choice after updates.
-# Later runs reuse the saved choice instead of asking again.
+# On an interactive run it asks what to do: remove Screen Time on this Mac, or
+# write the iPhone/iPad profile (removable or locked).
 #
 # With two or more real local accounts (Guest excluded) the default is
 # per-account mode: the per-session services are disabled only for the account
@@ -41,10 +38,7 @@
 #
 # Flags (all optional, none change what a plain run installs):
 #   --no-pull  accepted for old scripts; install.sh never pulls or updates.
-#   --scope=all|screentime|family|signout|everything|custom   pick directly.
-#   --manual   choose individual services interactively (same as option 6).
-#   --jobs=label,label   the manual selection, for scripts; implies
-#              --scope=custom.
+#   --scope=all  accepted for old scripts; Screen Time is the only scope.
 #   --ask-mode  ask whether to switch off every account (system-wide) or only
 #              this account (per-account) before the checks. The automatic
 #              choice is the default, and the question is skipped when no
@@ -55,7 +49,7 @@
 #              clone is not already on it, so a known-good release is repeatable.
 #   --allow-managed  continue on an MDM-enrolled Mac. Without it the installer
 #              refuses: a school/employer owns that policy, not this account.
-#   --list     print every service MSTR can touch (kind, label, scopes, name)
+#   --list     print every service MSTR switches off (kind, label, name)
 #              and exit. Read-only, no root needed.
 #   --ios      write the iPhone/iPad configuration profile that switches Screen
 #              Time off there (or with --print, print it). No root, no changes to
@@ -64,10 +58,6 @@
 #              (default: ~/Desktop/MSTR-iPhone-iPad.mobileconfig).
 #   --lock     with --ios: the profile cannot be removed on the device.
 #   --removable with --ios: Settings can remove the profile (the default).
-#   --ui       open the terminal app: browse every service, pick a plan, press
-#              Enter to apply as root (or print the command as a normal user).
-#              It is a terminal screen, not an HTML status page. No root needed
-#              to look; nothing changes until you press Enter as root.
 #   --check    read-only readiness report, no changes. Exit 0 = already
 #              applied, 1 = can be applied, 2 = blocked by a prerequisite.
 #              Works without root.
@@ -102,18 +92,14 @@ REBOOT_DELAY="${MSTR_REBOOT_DELAY:-5}"
 SCRIPT_DEST="/Library/Scripts/disable-screentime.sh"
 DAEMON_DEST="/Library/LaunchDaemons/com.disable-screentime.plist"
 DAEMON_LABEL="com.disable-screentime"
-TUI_DEST="/Library/Scripts/mstr-tui.sh"
 MSTR_BIN="/usr/local/bin/mstr"
 USER_AGENT_DEST="/Library/LaunchAgents/com.disable-screentime.user.plist"
 USER_AGENT_LABEL="com.disable-screentime.user"
 LOGIN_SCRIPT_DEST="/Library/Scripts/disable-screentime-login.sh"
 IOS_DEST="/Library/Scripts/mstr-ios.sh"
 PREFS="${MSTR_PREFS:-/Library/Preferences}"
-SCOPE_FILE="$PREFS/com.disable-screentime.scope"
-JOBS_FILE="$PREFS/com.disable-screentime.jobs"
 STATE_FILE="$PREFS/com.disable-screentime.state"
 ORIG_FILE="$PREFS/com.disable-screentime.orig"
-PAUSE_FILE="$PREFS/com.disable-screentime.pause"
 MODE_FILE="$PREFS/com.disable-screentime.mode"
 UID_FILE="$PREFS/com.disable-screentime.uid"
 PATCHES_DEST="/Library/Scripts/patches"
@@ -132,24 +118,33 @@ usage: sudo bash install.sh [options]
                           (exit 0 = applied, 1 = can be applied, 2 = blocked)
   --dry-run               preview services, files, snapshot and reboot;
                           no root, no changes
-  --scope=SCOPE           all, screentime, family, signout, everything, custom
-  --manual                pick services one at a time (same as scope 6)
-  --jobs=label,label      manual selection for scripts (implies --scope=custom)
   --global                force system-wide mode (sealed System volume patch)
   --per-user              force per-account mode (this account only)
   --user=<uid>            per-account mode for that account
   --ask-mode              ask system-wide or this account before the checks
   --allow-managed         continue on an MDM-enrolled Mac
-  --ui                    open the terminal app (Enter applies as root)
-  --list                  print every service MSTR can touch, then exit
-  --ios [--out=FILE]      write the iPhone/iPad profile (--print: to stdout;
-                          default removable; --lock: Settings cannot remove it)
+  --list                  print every service MSTR switches off, then exit
+  --ios [--out=FILE]      write the iPhone/iPad Screen Time-off profile
+                          (--print: to stdout; default removable; --lock:
+                          Settings cannot remove it)
   --ref=<tag>             install exactly this tag; refuse if the clone differs
                           (checks the checkout only; update.sh verifies releases)
   --no-pull               accepted for old scripts; install.sh never pulls
   --debug                 print each decision and a shell trace to stderr
   --version               print version and commit, then exit
   -h, --help              show this help, then exit
+
+On a terminal, with no action flag, install.sh asks:
+  1) Remove Screen Time on this Mac
+  2) Make an iPhone/iPad profile (removable in Settings)
+  3) Make an iPhone/iPad profile that cannot be removed on the device
+
+--scope=all is accepted for old scripts (Screen Time is the only scope).
+
+What the iPhone/iPad profile does NOT do: blocking Screen Time on an iPhone or
+iPad does not stop the device from being erased, and does not stop any other
+action that asks for the Screen Time passcode. Those come from iCloud; MSTR
+cannot stop them.
 
 Exit codes: 0 = done, 1 = failed (--check: can be applied), 2 = blocked.
 EOF
@@ -162,10 +157,7 @@ debug=0
 check_only=0
 dry_run=0
 show_version=0
-ui=0
 list=0
-scope=""
-manual_jobs=""
 allow_managed=0
 ref=""
 mode_request=""
@@ -183,9 +175,7 @@ for arg in "$@"; do
         --dry-run) dry_run=1 ;;
         --version) show_version=1 ;;
         --no-pull) ;;   # old scripts pass this; MSTR never pulls in install.sh
-        --ui)      ui=1 ;;
         --list)    list=1 ;;
-        --manual)  scope=custom ;;
         --ios)     ios_profile=1 ;;
         --print)   ios_out=print ;;
         --out=*)   ios_out=${arg#--out=} ;;
@@ -197,8 +187,13 @@ for arg in "$@"; do
         --ask-mode) ask_mode=1 ;;
         --allow-managed) allow_managed=1 ;;
         --ref=*)   ref=${arg#--ref=} ;;
-        --scope=*) scope=${arg#--scope=} ;;
-        --jobs=*)  manual_jobs=${arg#--jobs=} ;;
+        --scope=*) if [[ "${arg#--scope=}" != all ]]; then
+                       red "Invalid scope: ${arg#--scope=} (Screen Time is the only scope now)"
+                       exit 1
+                   fi ;;
+        --manual|--manual=*|--jobs=*|--ui)
+            red "$arg was removed: MSTR now only removes Screen Time and writes the iPhone/iPad profile."
+            exit 1 ;;
         *)
             red "Unknown option: $arg"
             usage >&2
@@ -206,10 +201,6 @@ for arg in "$@"; do
             ;;
     esac
 done
-case "$scope" in
-    ""|all|screentime|family|signout|everything|custom) ;;
-    *) red "Invalid scope: $scope (use all, screentime, family, signout, everything or custom)"; exit 1 ;;
-esac
 if [[ -n "$user_request" && ! "$user_request" =~ ^[0-9]+$ ]]; then
     red "Invalid --user value: $user_request (use the account's numeric uid)"
     exit 2
@@ -239,68 +230,27 @@ if [[ -n "$ref" ]]; then
     green "  [ok] pinned to $ref ($COMMIT)"
 fi
 
-MANUAL_JOBS=""
-if [[ -n "$manual_jobs" ]]; then
-    MANUAL_JOBS=$(printf '%s' "$manual_jobs" | tr ',' '\n' | sed '/^$/d')
-    scope=custom
-fi
-
 debug() { # magenta, stderr, always exits 0 so set -e never sees it
     [[ "$debug" -eq 1 ]] && printf '\033[35m[debug]\033[0m %s\n' "$*" >&2
     return 0
 }
 
-# --scope wins; otherwise start from the saved choice (or everything) and, with
-# a terminal attached and $1 = 1, ask -- the current choice is preselected, so
-# pressing Enter leaves it alone.
-resolve_scope() {
-    local answer saved def m1 m2 m3 m4 m5 m6
-    if [[ -n "$scope" ]]; then return; fi
-    saved=""
-    if [[ -r "$SCOPE_FILE" ]]; then
-        saved=$(tr -d '[:space:]' < "$SCOPE_FILE" 2>/dev/null || true)
-    fi
-    case "$saved" in
-        all|screentime|family|signout|everything) scope=$saved ;;
-        custom) scope=custom ;;
-        *) scope=all ;;
-    esac
-    if [[ "$1" -ne 1 || ! -t 0 ]]; then return; fi
-    case "$scope" in
-        all)        def=1 ;;
-        family)     def=2 ;;
-        screentime) def=3 ;;
-        signout)    def=4 ;;
-        everything) def=5 ;;
-        custom)     def=6 ;;
-    esac
-    m1=""; m2=""; m3=""; m4=""; m5=""; m6=""
-    case "$def" in
-        1) m1="   (current)" ;;
-        2) m2="   (current)" ;;
-        3) m3="   (current)" ;;
-        4) m4="   (current)" ;;
-        5) m5="   (current)" ;;
-        6) m6="   (current)" ;;
-    esac
+# On a terminal with no action flag: ask what to do. Options 2 and 3 write the
+# iPhone/iPad profile and exit; they need no root.
+choose_action() {
+    local answer
     echo
-    echo "What should MSTR disable?"
-    echo "  1) Screen Time + Family Controls$m1"
-    echo "  2) Family Controls only$m2"
-    echo "  3) Screen Time only$m3"
-    echo "  4) Sign Out only (unblock Sign Out, keep Screen Time)$m4"
-    echo "  5) Everything (all of the above + approvals)$m5"
-    echo "  6) Manual -- pick each service yourself$m6"
-    printf 'Choose 1-6 [%s]: ' "$def"
+    echo "MSTR -- what do you want to do?"
+    echo "  1) Remove Screen Time on this Mac"
+    echo "  2) Make an iPhone/iPad profile (removable in Settings)"
+    echo "  3) Make an iPhone/iPad profile that cannot be removed on the device"
+    printf 'Choose 1-3 [1]: '
     read -r answer || answer=""
-    case "${answer:-$def}" in
-        1) scope=all ;;
-        2) scope=family ;;
-        3) scope=screentime ;;
-        4) scope=signout ;;
-        5) scope=everything ;;
-        6) scope=custom ;;
-        *) red "Unrecognised choice, keeping $(scope_label)." ;;
+    case "${answer:-1}" in
+        1) ;;
+        2) ios_profile=1; ios_lock=--removable ;;
+        3) ios_profile=1; ios_lock=--lock ;;
+        *) red "Unrecognised choice, nothing was changed."; exit 1 ;;
     esac
     echo
 }
@@ -331,96 +281,14 @@ choose_mode() {
     fi
 }
 
-# The catalogue, as the patch files have it: kind, label, scopes, title.
-patch_rows() { bash "$SRC_DIR/lib/disable-screentime.sh" --list; }
-
-# "1,3,7-9" (or all/none) -> one number per line. Junk entries are ignored.
-expand_choice() {
-    local part a b i
-    for part in $(printf '%s' "$1" | tr ',' ' '); do
-        case "$part" in
-            all)  seq 1 "$2" ;;
-            none|"") ;;
-            *-*)  a=${part%-*}; b=${part#*-}
-                  if [[ "$a" =~ ^[0-9]+$ && "$b" =~ ^[0-9]+$ ]]; then
-                      for ((i = a; i <= b; i++)); do echo "$i"; done
-                  fi ;;
-            *)    if [[ "$part" =~ ^[0-9]+$ ]]; then echo "$part"; fi ;;
-        esac
-    done
-}
-
-# Manual mode: the whole catalogue with its bundle ids, so the choice is made
-# per service rather than per bundle of services. Nothing outside the pick is
-# touched, and the pick is remembered like any other scope.
-manual_choose() {
-    local rows n answer cur num label chosen
-    rows="$(patch_rows)" || { red "  [fail] could not read the patch list"; exit 1; }
-    n=$(printf '%s\n' "$rows" | wc -l | tr -d ' ')
-    cur=""
-    if [[ -r "$JOBS_FILE" ]]; then
-        cur=$(sed '/^$/d' "$JOBS_FILE" | tr '\n' ',' | sed 's/,$//')
-    fi
-    echo
-    echo "Manual -- choose what to switch off. Everything else is left running."
-    echo
-    printf '%s\n' "$rows" | awk -F'\t' '{printf "  %2d) %-30s %-38s %s\n", NR, $4, $2, $1}'
-    echo
-    echo "  1,3,7-9   |   all   |   none"
-    printf 'Numbers [%s]: ' "${cur:-none}"
-    read -r answer || answer=""
-    answer=${answer:-${cur:-none}}
-    chosen=""
-    for num in $(expand_choice "$answer" "$n" | sort -n -u); do
-        label=$(printf '%s\n' "$rows" | sed -n "${num}p" | cut -f2)
-        [[ -n "$label" ]] && chosen="$chosen$label\n"
-    done
-    MANUAL_JOBS=$(printf '%b' "$chosen" | sed '/^$/d')
-    if [[ -z "$MANUAL_JOBS" ]]; then
-        red "  [fail] no services chosen -- nothing to do."
-        exit 1
-    fi
-    scope=custom
-    echo
-    green "  [ok] $(printf '%s\n' "$MANUAL_JOBS" | wc -l | tr -d ' ') services selected"
-    if printf '%s\n' "$MANUAL_JOBS" | grep -qx 'com.apple.familycircled' \
-       && family_minor >/dev/null 2>&1; then
-        dim "  [..] Family Circle is in the pick: on this account Sign Out still"
-        dim "       stays grey, because Apple refuses it for a minor either way."
-    fi
-    echo
-}
-
-# Shown for every scope, not just the wide ones: whichever option you pick, this
-# Mac stops reporting to Screen Time and iCloud family services. The key sentence
-# is bold + underlined so it can't be skimmed past, and nothing is installed
-# until the user types yes.
+# Shown before installing: this Mac stops reporting to Screen Time. The key
+# sentence is bold + underlined so it can't be skimmed past, and nothing is
+# installed until the user types yes.
 acknowledge() {
     local answer
     echo
-    if [[ "$scope" == "signout" ]]; then
-        echo "  !!  Sign Out only -- read this first"
-        echo "  !!"
-        echo "  !!  This turns off Family Circle, the part of macOS that makes this"
-        echo "  !!  Mac aware it belongs to a family."
-        echo "  !!"
-        echo "  !!  It only clears the local reason Sign Out is grey: a child/teen"
-        echo "  !!  account a parent manages stays blocked by Apple, in the cloud."
-        echo "  !!"
-    elif [[ "$scope" == "everything" ]]; then
-        echo "  !!  Everything -- read this first"
-        echo "  !!"
-        echo "  !!  This turns off Screen Time, Family Controls, Family Circle"
-        echo "  !!  (which gates Sign Out), purchase approvals and the device-"
-        echo "  !!  management services that carry restrictions."
-        echo "  !!"
-        echo "  !!  If this is a child/teen account a parent manages, Apple still"
-        echo "  !!  decides Sign Out and Screen Time for it: expect it to stay grey."
-        echo "  !!"
-    fi
     printf '  !!  \033[1;4mNothing on this Mac will report to Screen Time or to\033[0m\n'
-    printf '  !!  \033[1;4miCloud family services any more: no usage, no reports,\033[0m\n'
-    printf '  !!  \033[1;4mno approvals.\033[0m\n'
+    printf '  !!  \033[1;4miCloud family services any more: no usage, no reports.\033[0m\n'
     echo "  !!"
     echo "  !!  It is your Mac and your account, so it is your call -- but we are"
     echo "  !!  not responsible for what you or anyone else does with that account,"
@@ -445,45 +313,6 @@ mode_label() {
     else
         echo "system-wide (every account)"
     fi
-}
-
-scope_label() {
-    case "$scope" in
-        all)        echo "Screen Time + Family Controls" ;;
-        screentime) echo "Screen Time only" ;;
-        family)     echo "Family Controls only" ;;
-        signout)    echo "Sign Out only (Screen Time kept)" ;;
-        everything) echo "Everything" ;;
-        custom)
-            if [[ -n "${MANUAL_JOBS:-}" ]]; then
-                echo "Manual ($(printf '%s\n' "$MANUAL_JOBS" | grep -c .) services)"
-            elif [[ -r "$JOBS_FILE" ]]; then
-                echo "Manual ($(sed '/^$/d' "$JOBS_FILE" | wc -l | tr -d ' ') services)"
-            else
-                echo "Manual"
-            fi ;;
-    esac
-}
-
-# Family Circle keeps a cache of the family it last saw: this account's age
-# category and a member marked is-me. It is the only local record of whether
-# Apple treats this Apple Account as a child/teen a parent manages -- and Apple
-# is what refuses Sign Out for a minor, so no patch here can change it.
-# Prints "TYPE|AGE|FIRSTNAME" and returns 0 only for a CHILD/TEEN account that
-# is not the organizer, otherwise prints nothing and returns 1.
-family_minor() {
-    local p="$HOME/Library/Caches/FamilyCircle/CircleCache.plist"
-    [[ -r "$p" ]] || return 1
-    plutil -p "$p" 2>/dev/null | awk '
-        /"age-category" =>/              { sub(/^.*=> /, ""); gsub(/"/, ""); cat = $0 }
-        /"is-me" => (1|true)/            { self = 1 }
-        self && /"member-is-organizer" => (1|true)/ { org = 1 }
-        self && /"member-age" =>/        { sub(/^.*=> /, ""); age = $0 }
-        self && /"member-first-name" =>/ { sub(/^.*=> "/, ""); sub(/"$/, ""); name = $0; exit }
-        END {
-            if (!self || org || (cat != "CHILD" && cat != "TEEN")) exit 1
-            printf "%s|%s|%s\n", cat, age, name
-        }'
 }
 
 # Other real local accounts: the patch is system-wide, so a second person on
@@ -531,14 +360,11 @@ multiuser_notice() {
 }
 
 # Per-account mode leaves the shared system daemons running. The patch library
-# owns the scope rules and wording; this only formats its --gap output.
+# owns the wording; this only formats its --gap output.
 per_account_gap() {
-    local gaps line args=(--gap --scope="$scope")
+    local gaps line
     [[ "$mode" == user ]] || return 0
-    if [[ "$scope" == custom && -n "${MANUAL_JOBS:-}" ]]; then
-        args+=("--jobs=$(printf '%s' "$MANUAL_JOBS" | tr '\n' ',')")
-    fi
-    gaps=$(bash "$SRC_DIR/lib/disable-screentime.sh" "${args[@]}" 2>/dev/null) || return 0
+    gaps=$(bash "$SRC_DIR/lib/disable-screentime.sh" --gap 2>/dev/null) || return 0
     [[ -n "$gaps" ]] || return 0
     plain "  Per-account gap: these shared system daemons stay running."
     while IFS= read -r line; do
@@ -547,55 +373,11 @@ per_account_gap() {
     plain "    MSTR cannot switch these daemons off for one account."
 }
 
-# The one explanation both --check and a refused option 4 need. Prints nothing
-# and returns 1 when the account is not a minor.
-minor_notice() {
-    local info type rest age who
-    info="$(family_minor 2>/dev/null || true)"
-    [[ -n "$info" ]] || return 1
-    type="$(printf '%s' "${info%%|*}" | tr '[:upper:]' '[:lower:]')"
-    rest="${info#*|}"
-    age="${rest%%|*}"
-    who="${rest#*|}"
-    echo
-    dim   "  [..] Apple Account: $type account${who:+, $who}${age:+, age $age}, managed by a parent"
-    plain "       Sign Out stays grey here whatever MSTR disables: Apple decides"
-    plain "       that in the cloud for a child/teen account. Only the family"
-    plain "       organizer can change it -- Family Sharing -> this account ->"
-    plain "       Screen Time -> Turn Off Screen Time -- or remove this Mac from"
-    plain "       the account at appleid.apple.com."
-    return 0
-}
-
-# Manual: the picker, --jobs=..., or the selection already saved on this Mac.
-# Sets MANUAL_JOBS and fails before anything is done when no valid pick exists.
-resolve_manual_plan() {
-    local label
-    [[ "$scope" == custom ]] || return 0
-    if [[ -z "$MANUAL_JOBS" && -t 0 ]]; then
-        manual_choose
-    fi
-    if [[ -z "$MANUAL_JOBS" && -r "$JOBS_FILE" ]]; then
-        MANUAL_JOBS=$(sed '/^$/d' "$JOBS_FILE")
-    fi
-    if [[ -z "$MANUAL_JOBS" ]]; then
-        red "  [fail] manual mode needs a terminal, or --jobs=label,label (see --list)"
-        exit 1
-    fi
-    while read -r label; do
-        [[ -n "$label" ]] || continue
-        if ! patch_rows | cut -f2 | grep -qx "$label"; then
-            red "  [fail] unknown service: $label (see --list)"
-            exit 1
-        fi
-    done <<<"$MANUAL_JOBS"
-}
-
 # label -> "kind<TAB>plist name" from the catalogue, for the System-volume
 # files a system-wide patch would edit. Own variables only.
 catalogue_plist() {
     # shellcheck disable=SC2034 # the other values come from the sourced patch file
-    local want="$1" f LABEL="" KIND="" TITLE="" BUNDLE="" EXEC="" SCOPES="" SIMPLE="" DETAIL="" PLIST=""
+    local want="$1" f LABEL="" KIND="" TITLE="" BUNDLE="" EXEC="" SIMPLE="" DETAIL="" PLIST=""
     for f in "$SRC_DIR/patches"/*.patch; do
         [[ -f "$f" ]] || continue
         # shellcheck disable=SC1090
@@ -641,43 +423,24 @@ print_file_change() {   # action path [note]
 # --dry-run: show the plan a real run would follow, without changing anything.
 # Uses the same catalogue and live state as the real run, so it needs no root.
 do_install_dry_run() {
-    local status_args status_rows kind label title scopes
+    local status_args status_rows kind label title
     local present disabled action
     local selected_count=0 shared_count=0
-    local present_ok=0 need=0 patched=0 pending=0 pause_until=0 pause_active=0 paused_block=0
-    local blocked=0 vol f dest manual_list want_plists="" all_plists="" uid u
+    local present_ok=0 need=0 patched=0 pending=0
+    local blocked=0 vol f dest want_plists="" all_plists="" uid u
 
-    resolve_scope 1
-    resolve_manual_plan
-    if [[ "$scope" == custom ]]; then
-        manual_list=" $(printf '%s\n' "$MANUAL_JOBS" | tr '\n' ' ') "
-    fi
-
-    if [[ -r "$PAUSE_FILE" ]]; then
-        pause_until=$(tr -dc '0-9' < "$PAUSE_FILE" 2>/dev/null || true)
-        if [[ -n "$pause_until" && "$(date +%s)" -lt "$pause_until" ]]; then pause_active=1; fi
-    fi
     grep -q '^pending=1' "$STATE_FILE" 2>/dev/null && pending=1
 
-    status_args=(--status --scope=all)
-    if [[ "$mode" == user ]]; then
-        status_args+=(--user="$target_uid")
-    else
-        status_args+=(--global)
-    fi
+    status_args=(--status --global)
+    if [[ "$mode" == user ]]; then status_args=(--status --user="$target_uid"); fi
     if ! status_rows=$(bash "$SRC_DIR/lib/disable-screentime.sh" "${status_args[@]}" 2>/dev/null) \
        || [[ -z "$status_rows" ]]; then
         red "  [fail] could not read the service plan from $SRC_DIR/lib/disable-screentime.sh"
         exit 1
     fi
 
-    while IFS=$'\t' read -r kind label title _ _ scopes _ _ present disabled _; do
+    while IFS=$'\t' read -r kind label title _ _ _ _ present disabled _; do
         [[ -n "$label" ]] || continue
-        if [[ "$scope" == custom ]]; then
-            case "$manual_list" in *" $label "*) ;; *) continue ;; esac
-        else
-            case " $scopes " in *" $scope "*) ;; *) continue ;; esac
-        fi
         selected_count=$((selected_count + 1))
         if [[ "$present" == 1 && ( "$mode" == global || "$kind" == agent ) ]]; then
             present_ok=$((present_ok + 1))
@@ -689,21 +452,16 @@ do_install_dry_run() {
         fi
     done <<<"$status_rows"
     if [[ "$selected_count" -eq 0 ]]; then
-        red "  [fail] no services found for scope '$scope'"
+        red "  [fail] no Screen Time services found"
         exit 1
     fi
     [[ "$present_ok" -gt 0 && "$need" -eq 0 ]] && patched=1
-    if [[ "$pause_active" -eq 1 ]]; then
-        if [[ "$mode" == user ]] || ! [[ "$patched" -eq 1 && "$pending" -eq 0 ]]; then
-            paused_block=1
-        fi
-    fi
 
     blue "==> Dry run -- nothing will be changed"
     echo
     printf 'MSTR installer %s (commit %s)\n' "$VERSION" "$COMMIT"
     printf '  macOS %s (%s)\n' "$os_version" "$(uname -m)"
-    printf '  scope: %s\n' "$(scope_label)"
+    printf '  scope: Screen Time (12 services)\n'
     printf '  mode: %s\n\n' "$(mode_label)"
 
     printf 'Readiness\n'
@@ -747,16 +505,9 @@ do_install_dry_run() {
         red "  [blocked] this Mac is already patched system-wide; per-account mode cannot undo that"
         blocked=$((blocked + 1))
     fi
-    if [[ "$scope" == signout ]] && family_minor >/dev/null 2>&1; then
-        red "  [blocked] Sign Out only cannot work on a child/teen account a parent manages"
-        blocked=$((blocked + 1))
-    fi
     if [[ "$present_ok" -eq 0 ]]; then
         red "  [blocked] no selected Screen Time jobs found in the running snapshot"
         blocked=$((blocked + 1))
-    fi
-    if [[ "$paused_block" -eq 1 ]]; then
-        dim "  [paused] MSTR is paused until $(date -r "$pause_until" '+%Y-%m-%d %H:%M'); a real run leaves the services on"
     fi
     if [[ "$blocked" -gt 0 ]]; then
         red "  Fix the blocked lines above before a real run."
@@ -766,13 +517,8 @@ do_install_dry_run() {
     fi
 
     printf '\nServices (%s in plan)\n' "$selected_count"
-    while IFS=$'\t' read -r kind label title _ _ scopes _ _ present disabled _; do
+    while IFS=$'\t' read -r kind label title _ _ _ _ present disabled _; do
         [[ -n "$label" ]] || continue
-        if [[ "$scope" == custom ]]; then
-            case "$manual_list" in *" $label "*) ;; *) continue ;; esac
-        else
-            case " $scopes " in *" $scope "*) ;; *) continue ;; esac
-        fi
         if [[ "$present" != 1 ]]; then
             action="not present"
         elif [[ "$mode" == user && "$kind" == daemon ]]; then
@@ -780,8 +526,6 @@ do_install_dry_run() {
             shared_count=$((shared_count + 1))
         elif [[ "$disabled" == 1 ]]; then
             action="already off"
-        elif [[ "$paused_block" -eq 1 ]]; then
-            action="paused, stays on"
         else
             action="switch off"
         fi
@@ -803,7 +547,6 @@ do_install_dry_run() {
         [[ -e "$USER_AGENT_DEST" ]] && print_file_change remove "$USER_AGENT_DEST"
         [[ -e "$LOGIN_SCRIPT_DEST" ]] && print_file_change remove "$LOGIN_SCRIPT_DEST"
     fi
-    print_file_change "$(plan_file_action "$SRC_DIR/lib/mstr-tui.sh" "$TUI_DEST")" "$TUI_DEST"
     print_file_change "$(plan_file_action "$SRC_DIR/bin/mstr" "$MSTR_BIN")" "$MSTR_BIN"
     print_file_change "$(plan_file_action "$SRC_DIR/lib/mstr-ios.sh" "$IOS_DEST")" "$IOS_DEST"
     for f in "$SRC_DIR/patches"/*.patch; do
@@ -815,18 +558,6 @@ do_install_dry_run() {
         [[ -f "$f" ]] || continue
         [[ -f "$SRC_DIR/patches/$(basename "$f")" ]] || print_file_change remove "$f"
     done
-    if [[ -r "$SCOPE_FILE" ]] && [[ "$(tr -d '[:space:]' < "$SCOPE_FILE" 2>/dev/null)" == "$scope" ]]; then
-        print_file_change unchanged "$SCOPE_FILE"
-    else
-        print_file_change write "$SCOPE_FILE"
-    fi
-    if [[ "$scope" == custom ]]; then
-        if printf '%s\n' "$MANUAL_JOBS" | cmp -s - "$JOBS_FILE"; then
-            print_file_change unchanged "$JOBS_FILE"
-        else
-            print_file_change write "$JOBS_FILE"
-        fi
-    fi
     if [[ "$(cat "$MODE_FILE" 2>/dev/null)" == "$mode" ]]; then
         print_file_change unchanged "$MODE_FILE"
     else
@@ -843,7 +574,7 @@ do_install_dry_run() {
     fi
     if [[ "$present_ok" -eq 0 ]]; then
         printf '  %-10s %s\n' "none" "$ORIG_FILE and $STATE_FILE (a real run would stop before patching)"
-    elif [[ "$paused_block" -eq 0 ]]; then
+    else
         if [[ "$mode" == global && ( "$need" -eq 1 || "$pending" -eq 1 ) ]]; then
             print_file_change write "$ORIG_FILE" "original Disabled values, if not recorded"
         fi
@@ -856,10 +587,8 @@ do_install_dry_run() {
         else
             print_file_change write "$STATE_FILE" "pending=0 or 1 after the volume check"
         fi
-    else
-        printf '  %-10s %s\n' "none" "$ORIG_FILE and $STATE_FILE (paused; a real run leaves them unchanged)"
     fi
-    if [[ "$mode" == global && "$present_ok" -gt 0 && "$paused_block" -eq 0 \
+    if [[ "$mode" == global && "$present_ok" -gt 0 \
           && ( "$need" -eq 1 || "$pending" -eq 1 ) ]]; then
         print_file_change rotate "/var/log/disable-screentime.log" "only if over 256 KiB"
     fi
@@ -871,7 +600,7 @@ do_install_dry_run() {
         printf '  %-10s gui/%s %s\n' "bootstrap" "$target_uid" "$USER_AGENT_DEST"
     else
         if [[ "$old_mode" == user && -n "$old_uid" ]]; then
-            printf '  %-10s gui/%s per-account overrides for scope everything (previous install)\n' \
+            printf '  %-10s gui/%s per-account overrides (previous install)\n' \
                 "re-enable" "$old_uid"
         fi
         printf '  %-10s system/%s\n' "enable" "$DAEMON_LABEL"
@@ -888,9 +617,6 @@ do_install_dry_run() {
         printf '  none: per-account mode writes no System volume files and seals no snapshot.\n'
     elif [[ "$present_ok" -eq 0 ]]; then
         printf '  none: a real run would stop because there are no selected jobs.\n'
-    elif [[ "$paused_block" -eq 1 ]]; then
-        printf '  none while paused: a real run leaves the services on until %s.\n' \
-            "$(date -r "$pause_until" '+%Y-%m-%d %H:%M')"
     elif [[ "$patched" -eq 1 && "$pending" -eq 0 ]]; then
         printf '  none: the running snapshot already has the patch.\n'
     elif [[ "$patched" -eq 1 && "$pending" -eq 1 ]]; then
@@ -925,8 +651,6 @@ do_install_dry_run() {
         printf '  none: per-account mode needs no reboot.\n'
     elif [[ "$present_ok" -eq 0 ]]; then
         printf '  none: the real run would stop before patching.\n'
-    elif [[ "$paused_block" -eq 1 ]]; then
-        printf '  none while paused: a real run stops before patching.\n'
     elif [[ "$patched" -eq 1 && "$pending" -eq 0 ]]; then
         printf '  none: the running snapshot is already patched.\n'
     elif [[ "$patched" -eq 1 && "$pending" -eq 1 ]]; then
@@ -951,6 +675,12 @@ if [[ "$show_version" -eq 1 ]]; then
     plain "MSTR installer $VERSION (commit $COMMIT)"
     plain "source: $SRC_DIR"
     exit 0
+fi
+
+# A plain interactive run with no action flag asks what to do.
+if [[ "$ios_profile" -eq 0 && "$check_only" -eq 0 && "$dry_run" -eq 0 && "$list" -eq 0 \
+      && -z "$mode_request" && -z "$ref" && -t 0 ]]; then
+    choose_action
 fi
 
 # --ios: the profile is for an iPhone or iPad, not for this Mac, so this path
@@ -1066,7 +796,7 @@ old_uid=""
 dry_guard_blocked=0
 system_wide_guard() {
     if [[ "$mode" == user ]] \
-       && bash "$SRC_DIR/lib/disable-screentime.sh" --global --check --scope="$scope" >/dev/null 2>&1; then
+       && bash "$SRC_DIR/lib/disable-screentime.sh" --global --check >/dev/null 2>&1; then
         if [[ "$dry_run" -eq 1 ]]; then
             dry_guard_blocked=1
             return 0
@@ -1092,11 +822,11 @@ fi
 debug "accounts: [$real_user_list] count=$real_user_count me=$me uid=$target_uid mode=$mode setup_session=$setup_session"
 
 # --list: the catalogue the patch files describe, one service per line. This is
-# also what README's table and the terminal app show.
+# also what README's table shows.
 if [[ "$list" -eq 1 ]]; then
-    printf '%-7s %-34s %-30s %s\n' KIND LABEL SCOPES "WHAT IT IS"
+    printf '%-7s %-34s %s\n' KIND LABEL "WHAT IT IS"
     bash "$SRC_DIR/lib/disable-screentime.sh" --list \
-        | awk -F'\t' '{printf "%-7s %-34s %-30s %s\n", $1, $2, $3, $4}'
+        | awk -F'\t' '{printf "%-7s %-34s %s\n", $1, $2, $3}'
     exit 0
 fi
 
@@ -1105,19 +835,10 @@ fi
 # ---------------------------------------------------------------------------
 if [[ "$check_only" -eq 1 ]]; then
     result=1
-    resolve_scope 0
     printf 'MSTR installer %s (commit %s)\n' "$VERSION" "$COMMIT"
     echo "  macOS $os_version ($(uname -m))"
-    echo "  scope: $(scope_label)"
+    echo "  scope: Screen Time (12 services)"
     echo "  mode: $(mode_label)"
-    if [[ "$scope" == custom && ! -r "$JOBS_FILE" ]]; then
-        echo
-        red "  [!!] no manual selection is saved on this Mac"
-        echo
-        red "Not applicable yet: pick services with: sudo bash $0 --manual"
-        echo "(exit 2)"
-        exit 2
-    fi
 
     if [[ "$os_major" -ge 11 ]]; then
         green "  [ok] macOS version supported"
@@ -1164,14 +885,14 @@ if [[ "$check_only" -eq 1 ]]; then
 
     # Ask this clone's patch script; it reads the live system and changes nothing.
     if [[ "$mode" == user ]]; then
-        if bash "$SRC_DIR/lib/disable-screentime.sh" --user="$target_uid" --check --scope="$scope" >/dev/null 2>&1; then
+        if bash "$SRC_DIR/lib/disable-screentime.sh" --user="$target_uid" --check >/dev/null 2>&1; then
             patched=1
             green "  [ok] patch: off for $me"
         else
             patched=0
             dim   "  [..] patch: still on for $me"
         fi
-    elif bash "$SRC_DIR/lib/disable-screentime.sh" --global --check --scope="$scope" >/dev/null 2>&1; then
+    elif bash "$SRC_DIR/lib/disable-screentime.sh" --global --check >/dev/null 2>&1; then
         patched=1
         green "  [ok] patch: applied in the running snapshot"
     else
@@ -1225,22 +946,10 @@ if [[ "$check_only" -eq 1 ]]; then
         fi
     fi
 
-    # A minor account stays unable to sign out because Apple decides that, so
-    # point at the organizer -- and option 4 is not something to run at all.
-    minor=0
-    if minor_notice; then
-        minor=1
-    fi
-
     echo
     if [[ "$result" -eq 2 ]]; then
         red "Not applicable yet: fix the [!!] lines above, then run: sudo bash $0"
         echo "(exit 2)"
-    elif [[ "$minor" -eq 1 && "$scope" == "signout" ]]; then
-        red "Not applicable on this account: option 4 cannot move Sign Out, so it"
-        red "is not offered here. Option 5 still removes the restriction carriers."
-        echo "(exit 2)"
-        result=2
     elif [[ "$patched" -eq 1 && "$files_ok" -eq 1 && "$daemon_ok" -eq 1 ]]; then
         green "Already applied -- nothing to do."
         echo "(exit 0)"
@@ -1263,36 +972,6 @@ if [[ "$dry_run" -eq 1 ]]; then
     fi
     do_install_dry_run
     exit 0
-fi
-
-# ---------------------------------------------------------------------------
-# --ui: the terminal app. Browse every service, pick a plan, then Enter applies
-# it as root (through the normal warning and patch path) or prints the command
-# as a normal user. Read-only until Enter.
-# ---------------------------------------------------------------------------
-if [[ "$ui" -eq 1 ]]; then
-    tui_out="$(mktemp)"
-    tui_args=(--out="$tui_out")
-    if [[ -n "$scope" ]]; then tui_args+=("--scope=$scope"); fi
-    if [[ "$mode" == user ]]; then tui_args+=("--user=$target_uid"); fi
-    set +e
-    bash "$SRC_DIR/lib/mstr-tui.sh" "${tui_args[@]}"
-    tui_rc=$?
-    set -e
-    if [[ "$tui_rc" -ne 0 ]]; then
-        rm -f "$tui_out"
-        exit 0
-    fi
-    MANUAL_JOBS=$(sed '/^$/d' "$tui_out")
-    rm -f "$tui_out"
-    scope=custom
-    if [[ -z "$MANUAL_JOBS" ]]; then
-        red "Nothing selected -- nothing was changed."
-        exit 1
-    fi
-    if [[ "$(id -u)" -ne 0 ]]; then
-        exit 0
-    fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -1388,29 +1067,13 @@ fi
 [[ "$managed" -eq 1 ]] && dim "  [..] managed Mac: continuing because --allow-managed was given"
 multiuser_notice || true
 
-# Ask before anything is installed or patched.
-resolve_scope 1
-resolve_manual_plan
 if [[ "$mode" == user ]]; then
     echo
     per_account_gap
 fi
 
-# Sign Out is Apple's call for a child/teen account: turning off Family Circle
-# cannot move that button, so option 4 would only switch off family features
-# that still work. Refuse it before the warning, so nothing is offered or done.
-if [[ "$scope" == "signout" ]] && minor_notice; then
-    echo
-    red "Option 4 cannot work on this Apple Account -- nothing was changed."
-    dim "Sign Out is refused by Apple for a minor account; only the organizer can"
-    dim "change that. Option 5 still removes Screen Time, Family Controls and the"
-    dim "other carriers, which do affect this Mac."
-    echo "(exit 2)"
-    exit 2
-fi
-
 acknowledge
-dim "  [..] scope: $(scope_label)"
+dim "  [..] scope: Screen Time (12 services)"
 
 # ---------------------------------------------------------------------------
 # 3. Install / refresh the patch script and the daemon
@@ -1453,7 +1116,7 @@ else
     if [[ "$old_mode" == user && -n "$old_uid" ]]; then
         dim "  [..] clearing per-account overrides from the previous install"
         bash "$SRC_DIR/lib/disable-screentime.sh" --user="$old_uid" \
-            --enable --scope=everything >/dev/null 2>&1 || true
+            --enable >/dev/null 2>&1 || true
     fi
     for u in $real_user_list; do
         launchctl bootout "gui/$(uid_for "$u")/$USER_AGENT_LABEL" >/dev/null 2>&1 || true
@@ -1461,17 +1124,22 @@ else
     rm -f "$USER_AGENT_DEST" "$LOGIN_SCRIPT_DEST"
 fi
 
-# The terminal app and the mstr command are installed too: `install.sh --ui`
-# uses the clone, but after this they keep working without it.
+# The mstr command is installed too: after this it keeps working without the
+# clone.
 install -d -m 755 /usr/local/bin
-install_file "$SRC_DIR/lib/mstr-tui.sh" "$TUI_DEST" 755
 install_file "$SRC_DIR/bin/mstr"        "$MSTR_BIN" 755
+# Older versions shipped a terminal app, a pause helper and saved scope files.
+# They are no longer used, so clear them when an old install is refreshed.
+launchctl bootout "system/com.disable-screentime.resume" >/dev/null 2>&1 || true
+rm -f /Library/Scripts/mstr-tui.sh /Library/LaunchDaemons/com.disable-screentime.resume.plist
+rm -f "$PREFS/com.disable-screentime.scope" "$PREFS/com.disable-screentime.jobs" \
+      "$PREFS/com.disable-screentime.pause"
 # Standalone, so `mstr ios` keeps working when the clone is gone (the profile
 # it writes is the only job; it needs nothing else from this repo).
 install_file "$SRC_DIR/lib/mstr-ios.sh"  "$IOS_DEST" 755
 
-# The patch records next to the script: the daemon reads them on every boot to
-# know what its saved scope means, so they are installed, not copied ad hoc.
+# The patch records next to the script: the boot daemon reads them on every
+# boot.
 install -d -m 755 "$PATCHES_DEST"
 patch_changed=0
 for f in "$SRC_DIR/patches"/*.patch; do
@@ -1486,28 +1154,6 @@ for f in "$PATCHES_DEST"/*.patch; do
     [[ -f "$SRC_DIR/patches/$(basename "$f")" ]] || rm -f "$f"
 done
 green "  [ok] $PATCHES_DEST ($(find "$SRC_DIR/patches" -maxdepth 1 -name '*.patch' -type f | wc -l | tr -d ' ') records, $patch_changed updated)"
-
-# Remember the choice: the daemon reads this to re-apply the same scope.
-if [[ "$scope" == custom ]]; then
-    if printf '%s\n' "$MANUAL_JOBS" | cmp -s - "$JOBS_FILE"; then
-        green "  [ok] manual selection remembered: $(scope_label)"
-    else
-        printf '%s\n' "$MANUAL_JOBS" > "$JOBS_FILE.tmp"
-        chmod 644 "$JOBS_FILE.tmp"
-        chown root:wheel "$JOBS_FILE.tmp"
-        mv "$JOBS_FILE.tmp" "$JOBS_FILE"
-        green "  [ok] manual selection saved: $(scope_label)"
-    fi
-fi
-if [[ -r "$SCOPE_FILE" ]] && [[ "$(tr -d '[:space:]' < "$SCOPE_FILE")" == "$scope" ]]; then
-    green "  [ok] scope remembered: $(scope_label)"
-else
-    printf '%s\n' "$scope" > "$SCOPE_FILE.tmp"
-    chmod 644 "$SCOPE_FILE.tmp"
-    chown root:wheel "$SCOPE_FILE.tmp"
-    mv "$SCOPE_FILE.tmp" "$SCOPE_FILE"
-    green "  [ok] scope saved: $(scope_label)"
-fi
 
 # The library, the login agent and mstr read these to know which mode is on.
 if [[ "$(cat "$MODE_FILE" 2>/dev/null)" == "$mode" ]]; then
@@ -1544,10 +1190,10 @@ blue "==> Applying patch ($(mode_label))"
 # the two can never disagree about what "patched" means.
 patched=1
 if [[ "$mode" == user ]]; then
-    bash "$SCRIPT_DEST" --user="$target_uid" --check --scope="$scope" >/dev/null 2>&1 || patched=0
+    bash "$SCRIPT_DEST" --user="$target_uid" --check >/dev/null 2>&1 || patched=0
     patch_args=(--user="$target_uid")
 else
-    bash "$SCRIPT_DEST" --global --check --scope="$scope" >/dev/null 2>&1 || patched=0
+    bash "$SCRIPT_DEST" --global --check >/dev/null 2>&1 || patched=0
     patch_args=(--global)
 fi
 debug "--check says patched=$patched"
@@ -1555,7 +1201,7 @@ debug "--check says patched=$patched"
 # Forward the debug flag so the plist writes, mount and bless are traced too.
 patch_flag=""
 [[ "$debug" -eq 1 ]] && patch_flag="--debug"
-if ! MSTR_NO_GAP=1 bash "$SCRIPT_DEST" $patch_flag "${patch_args[@]}" --scope="$scope"; then
+if ! MSTR_NO_GAP=1 bash "$SCRIPT_DEST" $patch_flag "${patch_args[@]}"; then
     red "  [fail] patching failed -- see the messages above"
     exit 1
 fi
@@ -1625,11 +1271,11 @@ if [[ "$mode" == user ]]; then
     echo
     per_account_gap
     echo
-    dim "From any terminal: mstr (the app), mstr --log, sudo mstr pause 2h"
+    dim "From any terminal: mstr status, sudo mstr apply, mstr ios"
     dim "Keep SIP disabled: launchd keeps the per-account overrides only with SIP"
     dim "off, and macOS updates clear them until the next login re-applies them."
 else
-    dim "From any terminal: mstr (the app), mstr --log (daemon log), sudo mstr pause 2h"
+    dim "From any terminal: mstr status, sudo mstr apply, mstr ios"
     dim "Keep SIP and Authenticated Root disabled: the daemon needs them to re-apply"
     dim "the patch after macOS updates. After an update, Screen Time may be live for"
     dim "exactly one boot while the daemon re-seals; the next boot is clean."

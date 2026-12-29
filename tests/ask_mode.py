@@ -48,7 +48,7 @@ shutil.copy(os.path.join(repo, "install.sh"), os.path.join(fake, "install.sh"))
 with open(os.path.join(fake, "lib", "disable-screentime.sh"), "w") as f:
     f.write('#!/bin/bash\n'
             'case " $* " in\n'
-            '  *" --list "*) printf "agent\\tcom.apple.test\\tall\\tTest service\\n"; exit 0 ;;\n'
+            '  *" --list "*) printf "agent\\tcom.apple.test\\tTest service\\n"; exit 0 ;;\n'
             '  *" --check "*) exit %d ;;\n'
             'esac\n'
             'exit 1\n' % (0 if patched else 1))

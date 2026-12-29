@@ -5,10 +5,9 @@
 #     bash tests/run.sh
 #
 # Covers what has actually broken or could break silently: the patch catalogue
-# and its scope counts, --status columns, the custom-scope guard, the recorded
-# original state, the MDM refusal, the multi-user notice, and every key the
-# terminal app understands (driven through a pty under /bin/bash 3.2, which is
-# where the fractional read-timeout bug lived).
+# (12 Screen Time services), --status columns, the recorded original state, the
+# MDM refusal, the multi-user notice, the iPhone/iPad profile and its passcode
+# caveat, the interactive menu and the mstr command.
 
 set -uo pipefail
 
@@ -36,7 +35,7 @@ printf 'MSTR tests -- /bin/bash %s\n' "$(/bin/bash -c 'echo $BASH_VERSION')"
 
 # ---------------------------------------------------------------------------
 section "syntax"
-for f in install.sh uninstall.sh update.sh i lib/*.sh bin/mstr tests/run.sh tests/dry_run.sh tests/pause_resume.sh tests/patch_sandbox.sh tests/update_sandbox.sh tests/release_check.sh tests/release_sandbox.sh tests/setup.sh tests/shellcheck.sh; do
+for f in install.sh uninstall.sh update.sh i lib/*.sh bin/mstr tests/run.sh tests/dry_run.sh tests/patch_sandbox.sh tests/update_sandbox.sh tests/release_check.sh tests/release_sandbox.sh tests/setup.sh tests/shellcheck.sh; do
     if [[ ! -f "$f" ]]; then bad "bash -n $f (file is missing)"; continue; fi
     if "$SH" -n "$f" 2>"$TMP/err"; then ok "bash -n $f"; else bad "bash -n $f: $(head -1 "$TMP/err")"; fi
 done
@@ -45,8 +44,8 @@ for p in lib/*.plist; do
     if plutil -lint "$p" >/dev/null 2>&1; then ok "plutil -lint $p"; else bad "plutil -lint $p"; fi
 done
 if command -v python3 >/dev/null 2>&1; then
-    python3 -m py_compile tests/tui_keys.py tests/ask_mode.py tests/i_flow.py >/dev/null 2>&1 && ok "py_compile tests/ask_mode.py tests/i_flow.py tests/tui_keys.py" \
-        || bad "py_compile tests/ask_mode.py tests/i_flow.py tests/tui_keys.py"
+    python3 -m py_compile tests/ask_mode.py tests/i_flow.py >/dev/null 2>&1 && ok "py_compile tests/ask_mode.py tests/i_flow.py" \
+        || bad "py_compile tests/ask_mode.py tests/i_flow.py"
 else
     skip "python3 not installed (pty key tests skipped)"
 fi
@@ -61,39 +60,37 @@ fi
 section "catalogue"
 rows=$("$SH" lib/disable-screentime.sh --list)
 n=$(printf '%s\n' "$rows" | grep -c .)
-[[ "$n" -eq 15 ]] && ok "--list has 15 services" || bad "--list has $n services, want 15"
-badcols=$(printf '%s\n' "$rows" | awk -F'\t' 'NF != 4 { c++ } END { print c + 0 }')
-[[ "$badcols" -eq 0 ]] && ok "--list rows have 4 fields" || bad "--list has $badcols rows with wrong field count"
-
-count_scope() {
-    "$SH" lib/disable-screentime.sh --list \
-        | awk -F'\t' -v s="$1" '{ n = split($3, a, " "); for (i = 1; i <= n; i++) if (a[i] == s) c++ } END { print c + 0 }'
-}
-for want in "screentime 6" "family 8" "signout 1" "all 12" "everything 15"; do
-    set -- $want
-    got=$(count_scope "$1")
-    [[ "$got" -eq "$2" ]] && ok "scope $1 = $2 services" || bad "scope $1 = $got services, want $2"
-done
+[[ "$n" -eq 12 ]] && ok "--list has 12 services" || bad "--list has $n services, want 12"
+badcols=$(printf '%s\n' "$rows" | awk -F'\t' 'NF != 3 { c++ } END { print c + 0 }')
+[[ "$badcols" -eq 0 ]] && ok "--list rows have 3 fields" || bad "--list has $badcols rows with wrong field count"
+if grep -q 'SCOPES' patches/*.patch lib/disable-screentime.sh; then
+    bad "scope fields are still present"
+else
+    ok "no scope fields remain in the patches or the library"
+fi
+[[ ! -e patches/12-com.apple.askpermissiond.patch && ! -e lib/mstr-tui.sh && ! -e tests/pause_resume.sh ]] \
+    && ok "Ask to Buy patches, terminal app and pause tests are removed" \
+    || bad "removed files are still present"
 
 # ---------------------------------------------------------------------------
 section "status"
 status=$("$SH" lib/disable-screentime.sh --status)
 rows=$(printf '%s\n' "$status" | grep -c .)
-[[ "$rows" -eq 15 ]] && ok "--status has 15 rows" || bad "--status has $rows rows, want 15"
-badcols=$(printf '%s\n' "$status" | awk -F'\t' 'NF != 11 { c++ } END { print c + 0 }')
-[[ "$badcols" -eq 0 ]] && ok "--status rows have 11 fields" || bad "--status has $badcols rows with wrong field count"
-printf '%s\n' "$status" | awk -F'\t' '$2 == "com.apple.familycircled" && $10 ~ /^[01]$/ { found = 1 } END { exit !found }' \
+[[ "$rows" -eq 12 ]] && ok "--status has 12 rows" || bad "--status has $rows rows, want 12"
+badcols=$(printf '%s\n' "$status" | awk -F'\t' 'NF != 10 { c++ } END { print c + 0 }')
+[[ "$badcols" -eq 0 ]] && ok "--status rows have 10 fields" || bad "--status has $badcols rows with wrong field count"
+printf '%s\n' "$status" | awk -F'\t' '$2 == "com.apple.familycircled" && $9 ~ /^[01]$/ { found = 1 } END { exit !found }' \
     && ok "--status reports familycircled state" || bad "--status missing familycircled"
 
 # ---------------------------------------------------------------------------
 section "state"
 MSTR_PREFS="$TMP/prefs-empty" "$SH" lib/disable-screentime.sh --scope=custom >/dev/null 2>&1
-[[ $? -eq 1 ]] && ok "custom scope without a saved pick fails" || bad "custom scope without a saved pick should fail"
+[[ $? -eq 1 ]] && ok "the patch library rejects old scopes" || bad "patch library accepted an old scope"
 
 mkdir -p "$TMP/prefs-orig"
 printf 'com.apple.ScreenTimeAgent\ttrue\ncom.apple.ScreenTimeSettingsAgent\tunset\n' \
     > "$TMP/prefs-orig/com.disable-screentime.orig"
-plan=$(MSTR_PREFS="$TMP/prefs-orig" "$SH" lib/disable-screentime.sh --scope=all --restore-plan)
+plan=$(MSTR_PREFS="$TMP/prefs-orig" "$SH" lib/disable-screentime.sh --restore-plan)
 printf '%s\n' "$plan" | grep -Fqx 'com.apple.ScreenTimeAgent	keep' \
     && ok "restore-plan keeps a job that was disabled before MSTR" \
     || bad "restore-plan did not keep a pre-disabled job"
@@ -101,11 +98,16 @@ printf '%s\n' "$plan" | grep -Fqx 'com.apple.ScreenTimeSettingsAgent	enable' \
     && ok "restore-plan re-enables a job MSTR patched" \
     || bad "restore-plan did not mark a patched job for re-enable"
 n=$(printf '%s\n' "$plan" | grep -c .)
-[[ "$n" -eq 12 ]] && ok "restore-plan covers the whole scope" || bad "restore-plan printed $n rows, want 12"
+[[ "$n" -eq 12 ]] && ok "restore-plan covers all 12 services" || bad "restore-plan printed $n rows, want 12"
 
-MSTR_PREFS="$TMP/prefs-empty" "$SH" install.sh --no-pull --check --scope=custom >/dev/null 2>&1
-[[ $? -eq 2 ]] && ok "install --check exits 2 for custom without a pick" \
-    || bad "install --check custom exit code was not 2"
+for badscope in screentime family signout everything custom; do
+    "$SH" install.sh --no-pull --check --scope=$badscope >/dev/null 2>&1
+    [[ $? -eq 1 ]] && ok "install rejects --scope=$badscope" || bad "install accepted --scope=$badscope"
+done
+"$SH" install.sh --no-pull --check --manual >/dev/null 2>&1
+[[ $? -eq 1 ]] && ok "install rejects the removed --manual" || bad "install accepted --manual"
+"$SH" install.sh --no-pull --check --ui >/dev/null 2>&1
+[[ $? -eq 1 ]] && ok "install rejects the removed --ui" || bad "install accepted --ui"
 
 "$SH" install.sh --no-pull --check --scope=all --ask-mode >"$TMP/ask.out" 2>&1 || true
 grep -q 'Unknown option' "$TMP/ask.out" && bad "--ask-mode was rejected" \
@@ -128,7 +130,6 @@ section "uninstall --dry-run"
 mkdir -p "$TMP/prefs-un"
 printf 'com.apple.ScreenTimeAgent\ttrue\ncom.apple.ScreenTimeSettingsAgent\tunset\n' \
     > "$TMP/prefs-un/com.disable-screentime.orig"
-printf 'all\n' > "$TMP/prefs-un/com.disable-screentime.scope"
 # A launchctl that would fail loudly if a dry run ever unloaded anything.
 mkdir -p "$TMP/bin-nolaunch"
 printf '#!/bin/bash\nexit 99\n' > "$TMP/bin-nolaunch/launchctl"
@@ -163,7 +164,6 @@ section "per-account uninstall --dry-run"
 mkdir -p "$TMP/prefs-um"
 printf 'user\n' > "$TMP/prefs-um/com.disable-screentime.mode"
 printf '501\n' > "$TMP/prefs-um/com.disable-screentime.uid"
-printf 'all\n' > "$TMP/prefs-um/com.disable-screentime.scope"
 printf 'com.apple.ScreenTimeAgent\ttrue\n' > "$TMP/prefs-um/com.disable-screentime.orig"
 out=$(MSTR_PREFS="$TMP/prefs-um" "$SH" uninstall.sh --no-pull --dry-run --scope=all 2>&1)
 rc=$?
@@ -268,6 +268,34 @@ grep -q 'FileVault: on' "$TMP/fv.out" && ok "FileVault-on line is printed" \
     || bad "--global --user was not rejected with exit 2"
 
 # ---------------------------------------------------------------------------
+section "removed features"
+grep -q 'Ask to Buy' README.md \
+    && bad "README still covers Ask to Buy" || ok "README does not cover Ask to Buy"
+grep -q 'The six choices' README.md \
+    && bad "README still has the six choices" || ok "README has no six choices"
+grep -q 'mstr pause\|mstr diagnose\|mstr --log\|terminal app' README.md \
+    && bad "README still mentions pause, diagnose, --log or the terminal app" \
+    || ok "README has no removed commands"
+grep -q 'scope=' README.md \
+    && bad "README still documents scope options" || ok "README has no scope options"
+grep -q 'does not stop the device from being erased' README.md \
+    && grep -q 'Screen Time passcode' README.md \
+    && ok "README has the passcode and erase note" \
+    || bad "README passcode and erase note missing"
+grep -q 'blocking Screen Time on an iPhone or' install.sh \
+    && grep -q 'does not stop the device from being erased' install.sh \
+    && grep -q 'does not stop any other' install.sh \
+    && ok "install.sh help has the passcode and erase note" \
+    || bad "install.sh help passcode note missing or inconsistent"
+grep -q 'does NOT stop the' lib/mstr-ios.sh \
+    && grep -q 'device from being erased' lib/mstr-ios.sh \
+    && grep -q 'does not stop any other action that' lib/mstr-ios.sh \
+    && grep -q 'Screen Time passcode' lib/mstr-ios.sh \
+    && grep -q 'come from iCloud' lib/mstr-ios.sh \
+    && ok "mstr ios caveat has the passcode and erase note" \
+    || bad "mstr ios caveat passcode note missing"
+
+# ---------------------------------------------------------------------------
 section "multi-user notice"
 mkdir -p "$TMP/bin-users"
 printf '#!/bin/bash\nprintf "%%s 501\\n" "$(id -un)"\nprintf "alex 502\\n"\n' > "$TMP/bin-users/dscl"
@@ -361,7 +389,7 @@ grep -q 'mode: per-account (alex only)' "$TMP/useropt.out" \
 # which is system-wide on this one-account fake Mac, so only the second guard
 # can stop it.
 if command -v python3 >/dev/null 2>&1; then
-    out=$(python3 tests/ask_mode.py --patched "$PWD" "Choose 1-2=2" 2>&1)
+    out=$(python3 tests/ask_mode.py --patched "$PWD" "Choose 1-3=1" "Choose 1-2=2" 2>&1)
     rc=$?
     if [[ "$rc" -eq 1 ]] && grep -q 'Choose 1-2' <<<"$out" \
        && grep -q 'already patched system-wide' <<<"$out"; then
@@ -370,41 +398,29 @@ if command -v python3 >/dev/null 2>&1; then
         bad "--ask-mode: this-account choice did not hit the guard (exit $rc)"
     fi
 
-    # The one-liner flow: mode question, then the 1-6 scope question. Answering
-    # no at the warning stops before anything is installed or changed.
-    out=$(python3 tests/ask_mode.py "$PWD" "Choose 1-2=1" "Choose 1-6=3" \
+    # The menu comes first: option 1 is the Mac, then the mode question, then
+    # the warning. Answering no at the warning stops before any change.
+    out=$(python3 tests/ask_mode.py "$PWD" "Choose 1-3=1" "Choose 1-2=1" \
         "Type yes to continue=n" 2>&1)
     rc=$?
-    if [[ "$rc" -eq 1 ]] && grep -q '2) This account only' <<<"$out" \
-       && grep -q 'What should MSTR disable?' <<<"$out" \
-       && grep -q '3) Screen Time only' <<<"$out" \
+    if [[ "$rc" -eq 1 ]] && grep -q 'MSTR -- what do you want to do?' <<<"$out" \
+       && grep -q '2) Make an iPhone/iPad profile (removable in Settings)' <<<"$out" \
+       && grep -q '3) Make an iPhone/iPad profile that cannot be removed on the device' <<<"$out" \
+       && grep -q '2) This account only' <<<"$out" \
+       && ! grep -q 'What should MSTR disable?' <<<"$out" \
        && grep -q 'Cancelled -- nothing was changed' <<<"$out"; then
-        ok "--ask-mode: system-wide, then scope 3, then no at the warning cancels"
+        ok "--ask-mode: menu 1, system-wide, then no at the warning cancels"
     else
-        bad "--ask-mode: system-wide / 1-6 flow failed (exit $rc)"
-    fi
-
-    # This-account mode reaches the 1-6 question too; option 6 opens the manual
-    # picker, and no at the warning cancels before any change.
-    out=$(python3 tests/ask_mode.py "$PWD" "Choose 1-2=2" "Choose 1-6=6" \
-        "Numbers [=1" "Type yes to continue=n" 2>&1)
-    rc=$?
-    if [[ "$rc" -eq 1 ]] && grep -q 'per-account mode' <<<"$out" \
-       && grep -q 'Manual -- choose what to switch off' <<<"$out" \
-       && grep -q '1 services selected' <<<"$out" \
-       && grep -q 'Cancelled -- nothing was changed' <<<"$out"; then
-        ok "--ask-mode: this-account, then manual scope 6, then no cancels"
-    else
-        bad "--ask-mode: this-account / manual 1-6 flow failed (exit $rc)"
+        bad "--ask-mode: menu / mode / warning flow failed (exit $rc)"
     fi
 
     # Setup Assistant: no account, so the mode question is skipped even on a
-    # terminal and the scope question comes first.
-    out=$(python3 tests/ask_mode.py --no-users "$PWD" "Choose 1-6=3" \
+    # terminal; the menu comes first, then the warning.
+    out=$(python3 tests/ask_mode.py --no-users "$PWD" "Choose 1-3=1" \
         "Type yes to continue=n" 2>&1)
     rc=$?
     if [[ "$rc" -eq 1 ]] && ! grep -q 'Choose 1-2' <<<"$out" \
-       && grep -q 'What should MSTR disable?' <<<"$out" \
+       && ! grep -q 'What should MSTR disable?' <<<"$out" \
        && grep -q 'system-wide (every account)' <<<"$out" \
        && grep -q 'Cancelled -- nothing was changed' <<<"$out"; then
         ok "--ask-mode: no account skips the mode question on a terminal"
@@ -463,6 +479,11 @@ rc=$?
     && ok "--print writes the profile to stdout" || bad "--print did not print the profile"
 grep -qi 'supervised' "$TMP/ios.err" && ok "--print keeps the caveat off stdout" \
     || bad "--print printed the caveat on stdout"
+grep -q 'does NOT stop the' "$TMP/ios.err" \
+    && grep -q 'asks for the Screen Time passcode' "$TMP/ios.err" \
+    && grep -q 'come from iCloud' "$TMP/ios.err" \
+    && ok "mstr ios caveat warns about erase and the Screen Time passcode" \
+    || bad "mstr ios erase/passcode caveat missing"
 
 # No root, and it is the path docs tell people to use.
 bash install.sh --no-pull --ios --out="$TMP/ios-install.mobileconfig" >"$TMP/ios2.out" 2>&1
@@ -478,6 +499,9 @@ bash bin/mstr --help | grep -q 'mstr ios' && ok "mstr --help mentions ios" \
 bash lib/mstr-ios.sh --help >"$TMP/ios-help.out" 2>&1
 [[ $? -eq 0 ]] && grep -q 'usage: mstr-ios.sh' "$TMP/ios-help.out" \
     && ok "mstr-ios --help exits 0" || bad "mstr-ios --help failed"
+grep -q 'passcode' "$TMP/ios-help.out" \
+    && ok "mstr-ios --help mentions the passcode limit" \
+    || bad "mstr-ios --help passcode note missing"
 mkdir -p "$TMP/ios dir"
 bash install.sh --no-pull --ios --out="$TMP/ios dir/My Profile.mobileconfig" >"$TMP/ios-space.out" 2>&1
 rc=$?
@@ -491,54 +515,20 @@ rc=$?
     || bad "install.sh --ios --print failed (exit $rc)"
 
 # ---------------------------------------------------------------------------
-section "terminal app"
-run_tui() {   # description keys wanted-exit wanted-file
-    local desc="$1" keys="$2" want="$3" wantfile="${4:-}" got rc
-    rm -f "$TMP/out"
-    python3 tests/tui_keys.py "$PWD" "$TMP/out" "$keys" >/dev/null 2>&1
-    rc=$?
-    if [[ "$rc" -ne "$want" ]]; then
-        bad "$desc (exit $rc, want $want)"
-        return
-    fi
-    if [[ -n "$wantfile" ]]; then
-        got=$(cat "$TMP/out" 2>/dev/null)
-        [[ "$got" == "$wantfile" ]] && ok "$desc" || bad "$desc (selected '$got', want '$wantfile')"
-    else
-        ok "$desc"
-    fi
-}
-if command -v python3 >/dev/null 2>&1; then
-    run_tui "down arrow x2 selects the third service" "n,down,down,space,enter" 0 com.apple.UsageTrackingAgent
-    run_tui "j selects the second service" "n,j,space,enter" 0 com.apple.ScreenTimeSettingsAgent
-    run_tui "k at the top stays put" "n,k,space,enter" 0 com.apple.ScreenTimeAgent
-    run_tui "/ filter picks the matching row" "n,/,text=usage,enter,space,enter" 0 com.apple.UsageTrackingAgent
-    run_tui "right arrow does not quit" "n,right,space,enter" 0 com.apple.ScreenTimeAgent
-    run_tui "q quits" "q" 1
-    run_tui "bare ESC quits" "esc" 1
-    TUI_LINES=20 TUI_COLS=70 run_tui "small terminal: down space enter" "n,down,space,enter" 0 com.apple.ScreenTimeSettingsAgent
-    "$SH" lib/mstr-tui.sh </dev/null >/dev/null 2>&1
-    [[ $? -eq 1 ]] && ok "refuses to run without a terminal" || bad "should refuse without a terminal"
-    "$SH" lib/mstr-tui.sh --help >"$TMP/tui-help.out" 2>&1
-    [[ $? -eq 0 ]] && grep -q 'usage: mstr-tui.sh' "$TMP/tui-help.out" \
-        && ok "mstr-tui --help exits 0 without a terminal" || bad "mstr-tui --help failed"
-else
-    skip "terminal app (python3 missing)"
-fi
-
-# ---------------------------------------------------------------------------
 section "mstr command"
 n=$(bash bin/mstr --list-jobs | tail -n +2 | grep -c .)
-[[ "$n" -eq 15 ]] && ok "mstr --list-jobs lists 15 services" || bad "mstr --list-jobs listed $n"
-bash bin/mstr --help | grep -q 'mstr pause' && ok "mstr --help mentions pause" || bad "mstr --help incomplete"
-bash bin/mstr pause 2h >/dev/null 2>&1
-[[ $? -eq 1 ]] && ok "mstr pause refuses without root" || bad "mstr pause should refuse without root"
-out=$(bash bin/mstr pause 2h --dry-run 2>&1)
-rc=$?
-[[ "$rc" -eq 0 ]] && grep -q 'would pause until' <<<"$out" \
-    && ok "mstr pause --dry-run previews without root" || bad "mstr pause --dry-run failed: $out"
-bash bin/mstr pause nonsense --dry-run >/dev/null 2>&1
-[[ $? -eq 1 ]] && ok "mstr pause rejects a bad duration" || bad "mstr pause accepted a bad duration"
+[[ "$n" -eq 12 ]] && ok "mstr --list-jobs lists 12 services" || bad "mstr --list-jobs listed $n"
+bash bin/mstr --help | grep -q 'mstr status' && bash bin/mstr --help | grep -q 'sudo mstr apply' \
+    && bash bin/mstr --help | grep -q 'mstr ios' \
+    && ok "mstr --help lists status, apply and ios" || bad "mstr --help incomplete"
+for gone in pause diagnose --log; do
+    out=$(bash bin/mstr "$gone" 2>&1)
+    [[ $? -eq 1 ]] && grep -q 'was removed' <<<"$out" \
+        && ok "mstr $gone is removed" || bad "mstr $gone still runs or gives no removed message"
+done
+out=$(bash bin/mstr apply 2>&1)
+[[ $? -eq 1 ]] && grep -q 'needs root' <<<"$out" \
+    && ok "mstr apply refuses without root" || bad "mstr apply should refuse without root: $out"
 
 # ---------------------------------------------------------------------------
 section "setup assistant sandbox"
@@ -562,6 +552,9 @@ cat > "$TMP/status/lib/disable-screentime.sh" <<'STUB'
 case " $* " in
     *" --gap "*) exec /bin/bash "$PWD/lib/disable-screentime.sh" "$@" ;;
     *" --check "*) exit "${MSTR_TEST_CHECK_RC:-0}" ;;
+    *" --status "*)
+        printf 'agent\tcom.apple.ScreenTimeAgent\tScreen Time\tb\tx\tall\ts\td\t1\t1\t0\n'
+        exit 0 ;;
     *" --audit "*)
         if [[ "${MSTR_TEST_AUDIT:-1}" == 1 ]]; then
             printf 'com.apple.newthing\t/usr/libexec/newthingd\n'
@@ -572,17 +565,17 @@ esac
 exit 0
 STUB
 printf 'global\n' > "$TMP/status/prefs/com.disable-screentime.mode"
-printf 'all\n' > "$TMP/status/prefs/com.disable-screentime.scope"
 printf 'pending=1\n' > "$TMP/status/prefs/com.disable-screentime.state"
 ST="PATH=/usr/bin:/bin:/usr/sbin:/sbin MSTR_PREFS=$TMP/status/prefs MSTR_LAUNCHDAEMONS=$TMP/status/daemons"
 out=$(env $ST bash "$TMP/status/bin/mstr" status 2>&1)
 rc=$?
 [[ "$rc" -eq 0 ]] && ok "mstr status runs without root" || bad "mstr status exited $rc"
 grep -q 'mode:    system-wide' <<<"$out" && ok "status shows system-wide mode" || bad "status mode line missing"
-grep -q 'scope:   all' <<<"$out" && ok "status shows the saved scope" || bad "status scope line missing"
 grep -q 'patch:   applied in the running snapshot' <<<"$out" && ok "status shows the patch state" || bad "status patch line missing"
 grep -q 'reboot:  pending' <<<"$out" && ok "status shows a pending reboot" || bad "status reboot line missing"
 grep -q 'com.apple.newthing' <<<"$out" && ok "status lists unknown Screen Time jobs" || bad "status did not list the unknown job"
+grep -q 'com.apple.ScreenTimeAgent' <<<"$out" && grep -q 'off' <<<"$out" \
+    && ok "status lists the services and their state" || bad "status service list missing"
 printf 'user\n' > "$TMP/status/prefs/com.disable-screentime.mode"
 printf '502\n' > "$TMP/status/prefs/com.disable-screentime.uid"
 printf 'pending=0\n' > "$TMP/status/prefs/com.disable-screentime.state"
@@ -597,198 +590,6 @@ grep -q 'com.apple.remotemanagementd: declarations still sync and store' <<<"$ou
     && ok "status names the Remote Management daemon gap" || bad "status remote gap missing"
 grep -q 'RemoteManagementAgent is off, so user-scope declarations do not apply' <<<"$out" \
     && ok "status says the Remote Management user agent is off" || bad "status remote agent gap missing"
-
-printf 'screentime\n' > "$TMP/status/prefs/com.disable-screentime.scope"
-out=$(env $ST MSTR_TEST_CHECK_RC=1 MSTR_TEST_AUDIT=0 bash "$TMP/status/bin/mstr" status 2>&1)
-grep -q 'com.apple.remotemanagementd: declarations still sync and store' <<<"$out" \
-    && grep -q 'com.apple.familycontrols (not in this scope): legacy Family Controls limits can still apply' <<<"$out" \
-    && ok "status gap follows the saved scope (screentime)" || bad "status screentime gap wrong"
-
-printf 'signout\n' > "$TMP/status/prefs/com.disable-screentime.scope"
-out=$(env $ST MSTR_TEST_CHECK_RC=1 MSTR_TEST_AUDIT=0 bash "$TMP/status/bin/mstr" status 2>&1)
-if grep -q '^gap:' <<<"$out"; then bad "status showed a gap for signout scope"; else ok "status shows no gap for signout scope"; fi
-
-printf 'custom\n' > "$TMP/status/prefs/com.disable-screentime.scope"
-printf 'com.apple.remotemanagementd\n' > "$TMP/status/prefs/com.disable-screentime.jobs"
-out=$(env $ST MSTR_TEST_CHECK_RC=1 MSTR_TEST_AUDIT=0 bash "$TMP/status/bin/mstr" status 2>&1)
-grep -q 'RemoteManagementAgent is not in this pick, so user-scope declarations can still apply' <<<"$out" \
-    && ok "status gap warns when the Remote Management user agent is not picked" \
-    || bad "status custom remote gap wrong"
-printf 'com.apple.ScreenTimeAgent\n' > "$TMP/status/prefs/com.disable-screentime.jobs"
-out=$(env $ST MSTR_TEST_CHECK_RC=1 MSTR_TEST_AUDIT=0 bash "$TMP/status/bin/mstr" status 2>&1)
-if grep -q '^gap:' <<<"$out"; then bad "status showed a gap for an agent-only pick"; else ok "status shows no gap for an agent-only pick"; fi
-
-# ---------------------------------------------------------------------------
-section "mstr diagnose"
-mkdir -p "$TMP/diag/bin" "$TMP/diag/lib" "$TMP/diag/prefs" "$TMP/diag/stubs"
-cp bin/mstr "$TMP/diag/bin/mstr"
-cat > "$TMP/diag/lib/disable-screentime.sh" <<'STUB'
-#!/bin/bash
-case " $* " in
-    *" --audit "*)
-        case "${MSTR_TEST_AUDIT:-0}" in
-            1)    printf 'com.apple.newthing\t/usr/libexec/newthingd\n'; exit 1 ;;
-            fail) exit 2 ;;
-        esac
-        exit 0 ;;
-esac
-exit 0
-STUB
-cat > "$TMP/diag/stubs/sw_vers" <<'STUB'
-#!/bin/bash
-case "$1" in
-    -productVersion) echo "27.3.1" ;;
-    -buildVersion)   echo "26C91" ;;
-    *) echo "macOS" ;;
-esac
-STUB
-cat > "$TMP/diag/stubs/sysctl" <<'STUB'
-#!/bin/bash
-[[ "$*" == "-n hw.model" ]] && echo "Mac17,4" || echo "unknown"
-STUB
-cat > "$TMP/diag/stubs/csrutil" <<'STUB'
-#!/bin/bash
-if [[ "${MSTR_TEST_SECURITY:-off}" == on ]]; then state=enabled; else state=disabled; fi
-case "$*" in
-    *authenticated-root*) echo "Authenticated Root status: $state" ;;
-    *) echo "System Integrity Protection status: $state." ;;
-esac
-STUB
-cat > "$TMP/diag/stubs/fdesetup" <<'STUB'
-#!/bin/bash
-if [[ "${MSTR_TEST_SECURITY:-off}" == on ]]; then echo "FileVault is On."; else echo "FileVault is Off."; fi
-STUB
-cat > "$TMP/diag/stubs/scutil" <<'STUB'
-#!/bin/bash
-case "$*" in
-    *ComputerName*)  echo "Alice's MacBook Air" ;;
-    *LocalHostName*) echo "Alices-MacBook-Air" ;;
-    *) exit 1 ;;
-esac
-STUB
-printf '#!/bin/bash\necho "Alices-MacBook-Air.local"\n' > "$TMP/diag/stubs/hostname"
-cat > "$TMP/diag/stubs/id" <<'STUB'
-#!/bin/bash
-case "$*" in
-    "-F alice") echo "Alice Example" ;;
-    "-F bob")   echo "Bob Builder" ;;
-    -un)        echo "${MSTR_TEST_LOGIN:-alice}" ;;
-    -F)         echo "${MSTR_TEST_FULL:-Alice Example}" ;;
-    -u)         echo "501" ;;
-    *)          echo "${MSTR_TEST_LOGIN:-alice}" ;;
-esac
-STUB
-cat > "$TMP/diag/stubs/log" <<'STUB'
-#!/bin/bash
-printf '%s\n' "$*" > "${MSTR_TEST_LOG_ARGS:-/dev/null}"
-printf 'Timestamp               Ty Process[PID:TID]\n'
-printf '2026-12-26 12:00:00.000 I  logger[1:2] disable-screentime-login: alice at /Users/alice/Library and /Users/carol/Notes gui/502\n'
-STUB
-chmod +x "$TMP/diag/stubs"/* "$TMP/diag/lib/disable-screentime.sh" "$TMP/diag/bin/mstr"
-cat > "$TMP/diag/daemon.log" <<'LOG'
-disable-screentime: account alice at /Users/alice/Library/Caches
-disable-screentime: Alice's MacBook Air Alices-MacBook-Air.local /Users/bob/secret
-disable-screentime: owner Alice Example
-disable-screentime: warning: unknown Screen Time job com.apple.newthing
-LOG
-printf 'global\n' > "$TMP/diag/prefs/com.disable-screentime.mode"
-printf 'all\n' > "$TMP/diag/prefs/com.disable-screentime.scope"
-DGE="PATH=$TMP/diag/stubs:$PATH HOME=/Users/alice MSTR_PREFS=$TMP/diag/prefs MSTR_LOG_FILE=$TMP/diag/daemon.log MSTR_TEST_LOG_ARGS=$TMP/diag/log.args"
-out=$(env $DGE MSTR_TEST_AUDIT=1 bash "$TMP/diag/bin/mstr" diagnose 2>&1)
-rc=$?
-[[ "$rc" -eq 0 ]] && ok "mstr diagnose runs without root" || bad "mstr diagnose exited $rc"
-grep -q 'macOS: 27.3.1 (build 26C91)' <<<"$out" && ok "diagnose shows the macOS version and build" || bad "diagnose macOS line missing"
-grep -q 'Mac model: Mac17,4' <<<"$out" && ok "diagnose shows the Mac model" || bad "diagnose Mac model missing"
-grep -q 'SIP filesystem protections: disabled' <<<"$out" && ok "diagnose shows SIP state" || bad "diagnose SIP line missing"
-grep -q 'Authenticated Root: disabled' <<<"$out" && ok "diagnose shows Authenticated Root state" || bad "diagnose Authenticated Root line missing"
-grep -q 'FileVault: off' <<<"$out" && ok "diagnose shows FileVault state" || bad "diagnose FileVault line missing"
-grep -q 'Mode: system-wide' <<<"$out" && ok "diagnose shows the mode" || bad "diagnose mode line missing"
-grep -q 'Scope: all' <<<"$out" && ok "diagnose shows the scope" || bad "diagnose scope line missing"
-grep -q 'com.apple.newthing (/usr/libexec/newthingd)' <<<"$out" \
-    && ok "diagnose lists unknown Screen Time jobs" || bad "diagnose unknown job missing"
-grep -q '<home>/Library/Caches' <<<"$out" && ok "diagnose hides the home path" || bad "diagnose did not hide the home path"
-grep -q '<computer>' <<<"$out" && grep -q '<host>' <<<"$out" \
-    && ok "diagnose hides the Mac name and hostname" || bad "diagnose did not hide the Mac name"
-grep -q 'owner <user>' <<<"$out" && ok "diagnose hides the account name and full name" \
-    || bad "diagnose did not hide the account name"
-grep -q 'warning: unknown Screen Time job com.apple.newthing' <<<"$out" \
-    && ok "diagnose keeps non-personal log text" || bad "diagnose damaged non-personal log text"
-if grep -qiE 'alice|/Users/|bob|MacBook Air|MacBook-Air|Alices' <<<"$out"; then
-    bad "diagnose leaked personal data"
-else
-    ok "diagnose output has no personal data"
-fi
-
-out=$(env $DGE MSTR_TEST_AUDIT=0 MSTR_TEST_SECURITY=on bash "$TMP/diag/bin/mstr" diagnose 2>&1)
-grep -q 'SIP filesystem protections: enabled' <<<"$out" \
-    && grep -q 'Authenticated Root: enabled' <<<"$out" \
-    && grep -q 'FileVault: on' <<<"$out" \
-    && ok "diagnose reports enabled security protections" || bad "diagnose did not report enabled protections"
-grep -A1 '^Unknown Screen Time jobs$' <<<"$out" | grep -q '^  none$' \
-    && ok "diagnose says when there are no unknown jobs" || bad "diagnose clean audit line missing"
-printf 'user\n' > "$TMP/diag/prefs/com.disable-screentime.mode"
-printf '502\n' > "$TMP/diag/prefs/com.disable-screentime.uid"
-printf 'screentime\n' > "$TMP/diag/prefs/com.disable-screentime.scope"
-out=$(env $DGE MSTR_TEST_AUDIT=0 bash "$TMP/diag/bin/mstr" diagnose 2>&1)
-grep -q 'Mode: per-account' <<<"$out" && ok "diagnose shows per-account mode" \
-    || bad "diagnose per-account mode missing"
-grep -q 'Scope: screentime' <<<"$out" && ok "diagnose shows the saved scope" \
-    || bad "diagnose saved scope missing"
-grep -q 'Recent log: unified log' <<<"$out" && grep -q '<home>/Notes' <<<"$out" \
-    && grep -q 'gui/<uid>' <<<"$out" \
-    && ok "diagnose reads and redacts the per-account unified log" \
-    || bad "diagnose per-account log missing or not redacted"
-if grep -q '502' <<<"$out" || grep -q 'Timestamp' <<<"$out" || grep -qi 'alice' <<<"$out"; then
-    bad "diagnose per-account output leaked an id or log header"
-else
-    ok "diagnose per-account output hides the uid and log header"
-fi
-grep -q 'process == "logger"' "$TMP/diag/log.args" \
-    && ok "diagnose reads login agent lines through logger" \
-    || bad "diagnose did not use the logger unified-log query"
-out=$(env $DGE MSTR_TEST_AUDIT=0 bash "$TMP/diag/bin/mstr" --log 2>&1)
-grep -q 'unified log (last 25 lines)' <<<"$out" && ! grep -q 'Timestamp' <<<"$out" \
-    && ok "mstr --log shows the per-account unified log tail" \
-    || bad "mstr --log did not show the per-account unified log tail"
-
-# Through sudo, the real user's full name must be hidden too, not just root's.
-printf 'global\n' > "$TMP/diag/prefs/com.disable-screentime.mode"
-printf 'all\n' > "$TMP/diag/prefs/com.disable-screentime.scope"
-rm -f "$TMP/diag/prefs/com.disable-screentime.uid"
-cat > "$TMP/diag/sudo.log" <<'LOG'
-disable-screentime-login: alice at /Users/alice/Private
-disable-screentime-login: Alice Example
-disable-screentime-login: Root Admin
-LOG
-out=$(env PATH="$TMP/diag/stubs:$PATH" HOME=/var/root SUDO_USER=alice \
-    MSTR_TEST_LOGIN=root MSTR_TEST_FULL="Root Admin" \
-    MSTR_PREFS="$TMP/diag/prefs" MSTR_LOG_FILE="$TMP/diag/sudo.log" \
-    MSTR_TEST_AUDIT=0 bash "$TMP/diag/bin/mstr" diagnose 2>&1)
-if grep -qiE 'alice|Alice Example|Root Admin|/Users/' <<<"$out"; then
-    bad "diagnose under sudo leaked the real user's full name"
-else
-    ok "diagnose under sudo hides both full names"
-fi
-grep -q '<home>/Private' <<<"$out" && ok "diagnose under sudo hides the real user's home" \
-    || bad "diagnose under sudo did not hide the real user's home"
-
-# No saved state, no log and a failed audit must be reported as unknown, not guessed.
-mkdir -p "$TMP/diag/empty-prefs"
-out=$(env PATH="$TMP/diag/stubs:$PATH" HOME=/Users/alice \
-    MSTR_PREFS="$TMP/diag/empty-prefs" MSTR_LOG_FILE="$TMP/diag/no-such.log" \
-    MSTR_TEST_AUDIT=fail bash "$TMP/diag/bin/mstr" diagnose 2>&1)
-grep -q 'Mode: not recorded' <<<"$out" && grep -q 'Scope: not recorded' <<<"$out" \
-    && ok "diagnose says when mode and scope are not recorded" \
-    || bad "diagnose guessed an unrecorded mode or scope"
-grep -A1 '^Unknown Screen Time jobs$' <<<"$out" | grep -q 'could not check' \
-    && ok "diagnose says when the audit could not run" \
-    || bad "diagnose claimed a clean audit when it could not run"
-grep -q 'no log at' <<<"$out" && ok "diagnose says when the log is missing" \
-    || bad "diagnose did not say the log is missing"
-bash bin/mstr --help | grep -q 'mstr diagnose' && ok "mstr --help mentions diagnose" \
-    || bad "mstr --help does not mention diagnose"
-grep -q 'mstr diagnose' README.md && ok "README documents mstr diagnose" \
-    || bad "README does not mention mstr diagnose"
 
 # ---------------------------------------------------------------------------
 section "login agent logging"
@@ -805,7 +606,7 @@ printf '%s\n' "$*" >> "${MSTR_TEST_LOGGER:?}"
 STUB
 cat > "$TMP/login/lib.sh" <<'STUB'
 #!/bin/bash
-echo "disable-screentime: switched off for gui/502 [screentime]"
+echo "disable-screentime: switched off for gui/502"
 exit "${MSTR_TEST_LIB_RC:-0}"
 STUB
 chmod +x "$TMP/login/stubs"/* "$TMP/login/lib.sh"
@@ -864,19 +665,6 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-section "pause/resume sandbox"
-out=$("$SH" tests/pause_resume.sh 2>&1)
-rc=$?
-n=$(printf '%s\n' "$out" | grep -c '^  ok')
-skipped=$((skipped + $(printf '%s\n' "$out" | grep -c '^  skip')))
-if [[ "$rc" -eq 0 ]]; then
-    ok "pause/resume sandbox ($n checks)"
-else
-    bad "pause/resume sandbox ($n checks passed)"
-    printf '%s\n' "$out" | grep -E '^  (FAIL|skip)' | sed 's/^/        /'
-fi
-
-# ---------------------------------------------------------------------------
 section "patch sandbox"
 out=$("$SH" tests/patch_sandbox.sh 2>&1)
 rc=$?
@@ -898,22 +686,22 @@ grep -q 'Apple Silicon M5' README.md && ok "README names the tested macOS 27 Mac
 grep -q 'all Intel Macs' README.md \
     && bad "README still says all Intel Macs are affected on macOS 27" \
     || ok "README no longer says all Intel Macs"
-grep -q 'Supported Macs and macOS versions' README.md \
-    && ok "README lists supported Macs and macOS versions" || bad "supported versions table missing"
-grep -q 'What MSTR changes' README.md \
-    && ok "README says what MSTR changes and does not" || bad "changes table missing"
+grep -q 'Requirements' README.md \
+    && ok "README lists requirements" || bad "requirements section missing"
+grep -q 'What MSTR does' README.md \
+    && ok "README says what MSTR does and does not" || bad "what MSTR does section missing"
 grep -q 'bash update.sh' README.md && ok "README gives the safe update command" \
     || bad "README does not give bash update.sh"
 grep -q 'tests/release_check.sh' README.md \
     && ok "README documents the release check" || bad "README does not mention release_check.sh"
-grep -q 'signed tag' README.md && grep -q -- '--sha256=HEX' README.md \
+grep -q 'signed tag' README.md && grep -q -- '--sha256=' README.md \
     && grep -q 'pinned' README.md \
     && ok "README explains signed tags and checksum pins" \
     || bad "README does not explain update verification"
-grep -q 'com.apple.dmd' docs/tui.svg && ok "docs/tui.svg shows com.apple.dmd" \
-    || bad "docs/tui.svg is missing com.apple.dmd"
-grep -q '%%' docs/tui.svg && bad "docs/tui.svg has an invalid %% size" \
-    || ok "docs/tui.svg width and height are valid"
+grep -q 'mstr ios' README.md && grep -q -- '--lock' README.md \
+    && ok "README documents mstr ios and --lock" || bad "iPhone/iPad options missing from README"
+grep -q 'com.apple.dmd' README.md && grep -q 'The 12 services' README.md \
+    && ok "README lists the 12 services" || bad "service table missing from README"
 
 # ---------------------------------------------------------------------------
 section "shellcheck"

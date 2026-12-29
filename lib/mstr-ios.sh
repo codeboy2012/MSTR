@@ -41,6 +41,8 @@ usage: mstr-ios.sh [--out=FILE] [--print] [--lock|--removable]
   --help      this text
 
 Works only on a supervised iPhone or iPad. Changes nothing on this Mac.
+It switches Screen Time off only: it does NOT stop erasing the device or any
+action that asks for the Screen Time passcode (those come from iCloud).
 EOF
 }
 
@@ -152,9 +154,17 @@ caveat() {
     plain "  fails with \"unsupported_url\". Skip Setup marks setup finished, so that"
     plain "  request is never made."
     echo
-    plain "  Works on a child/teen account a parent manages too. But take the profile"
-    plain "  off there and the family's Screen Time settings come back from iCloud"
-    plain "  within minutes: only the organizer can turn it off for that member."
+    plain "  This profile only switches Screen Time off. It does NOT stop the"
+    plain "  device from being erased, and it does not stop any other action that"
+    plain "  asks for the Screen Time passcode. Those controls come from iCloud,"
+    plain "  and MSTR cannot stop them."
+    echo
+    plain "  Works on a child/teen account a parent manages too: Screen Time stays"
+    plain "  restricted there, even while Screen Time Sharing is on. With Screen"
+    plain "  Time off on the Mac too, Sign Out works there as well. But take the"
+    plain "  profile off there and the family's Screen Time settings come back from"
+    plain "  iCloud within minutes: only the organizer can turn it off for that"
+    plain "  member."
 }
 
 if [[ "$print_only" -eq 1 ]]; then

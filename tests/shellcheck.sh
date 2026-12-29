@@ -17,4 +17,4 @@ fi
 
 shellcheck -s bash -S warning \
     install.sh uninstall.sh update.sh i lib/disable-screentime.sh lib/disable-screentime-login.sh \
-    lib/mstr-ios.sh lib/mstr-tui.sh bin/mstr tests/release_check.sh tests/release_sandbox.sh
+    lib/mstr-ios.sh bin/mstr tests/release_check.sh tests/release_sandbox.sh
