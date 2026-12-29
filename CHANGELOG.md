@@ -6,6 +6,49 @@ known-good release stays reproducible. `tests/release_check.sh` fails unless
 `VERSION`, the top changelog heading, the git tag, and the tarball SHA-256
 pinned in the top changelog section agree with the release tarball.
 
+## v2.1.0 — 2026-12-29
+
+### Added
+
+- `install.sh` is now the one-line installer. Piped from curl with no clone
+  next to it, it clones https://github.com/codeboy2012/MSTR.git into a temp
+  dir, runs itself from that clone with `--ask-mode`, reads answers from the
+  terminal (`/dev/tty`, or `/dev/null` when there is none), keeps the output
+  in `/tmp/mstr-install.log`, removes the temp dir on exit and returns the
+  installer exit code. `MSTR_REPO` and `MSTR_LOG` override the clone URL and
+  the log path. Git is required; a missing or failed clone prints how to
+  install the Command Line Tools (`xcode-select --install`). A run inside a
+  clone behaves as before.
+- `tests/one_line.py`: pty tests for the one-line path (piped stdin, clone
+  through `MSTR_REPO`, `/dev/tty` prompts, cancel, log, temp-dir cleanup,
+  `--version`, `--help`, `--ios --print` and a failed clone). `tests/run.sh`
+  checks the README one-liner and that `i` is gone.
+- README rewritten with badges, feature and platform tables, installer and
+  updater option tables, testing, troubleshooting, repository structure and
+  release verification sections. It keeps the clearing warning, the
+  passcode/erase caveats and the app-hiding FAQ.
+
+### Changed
+
+- The separate one-line installer `i` and `tests/i_flow.py` are removed. The
+  README install command is now
+  `curl -L github.com/codeboy2012/MSTR/raw/main/install.sh | sudo bash`.
+  README Requirements lists Git (`xcode-select --install` on a new Mac).
+- `tests/release_check.sh` and `tests/release_sandbox.sh` read the release
+  tarball SHA-256 pin from the top `CHANGELOG.md` section instead of `i`, and
+  no longer check an `i` file. `CHANGELOG.md`, the ShellCheck list and the CI
+  workflows drop `i`; the release-check workflow step is renamed.
+- README Release notes say that a clone which already fetched a moved release
+  tag must run `git fetch --tags --force` before the release check can see the
+  new tag.
+
+### Fixed
+
+- The README clearing warning now says using MSTR clears Screen Time settings
+  locally and in iCloud, even on a family-managed account, for both the Mac
+  and a supervised iPhone/iPad. The v2.0.0 notes say `uninstall.sh` warns that
+  cleared settings and history are not restored.
+
 ## v2.0.0 — 2026-12-29
 
 Release tarball `v2.0.0.tar.gz` SHA-256:

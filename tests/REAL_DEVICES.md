@@ -38,3 +38,4 @@ release, then add a row to the results table.
 | Date | Device and OS | Check | Result |
 |---|---|---|---|
 | 2026-12-29 | — | all checks above | Not run: no physical test device was available for v2.0.0 |
+| 2026-12-29 | — | all checks above | Not run: no physical test device was available for v2.1.0 |

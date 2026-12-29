@@ -138,7 +138,7 @@ MSTR_PATHS_SRC="$SRC_DIR/lib/mstr-paths.sh"
 # shellcheck source=lib/mstr-paths.sh
 . "$MSTR_PATHS_SRC"
 
-VERSION="2.0.0"
+VERSION="2.1.0"
 # safe.directory only for this one path: as root, git otherwise refuses a
 # user-owned repo with "dubious ownership" and the stamp would read "unknown".
 COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"

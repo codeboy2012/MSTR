@@ -357,7 +357,7 @@ They do not install profiles on real devices or modify a real macOS System volum
 
 See [`tests/REAL_DEVICES.md`](tests/REAL_DEVICES.md) for the manual testing checklist and recorded results.
 
-The v2.0.0 real-device checklist entries have not been completed.
+The v2.0.0 and v2.1.0 real-device checklist entries have not been completed.
 
 ---
 
