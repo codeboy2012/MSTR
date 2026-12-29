@@ -8,6 +8,9 @@ SHA-256 agree with the release tarball.
 
 ## v2.0.0 — 2026-12-29
 
+Release tarball `v2.0.0.tar.gz` SHA-256:
+`befd881590aa614feb68ba322bc99f80f01493bbc82ac6f8f8ac436171cc75ae`
+
 ### Added
 
 - `lib/mstr-paths.sh`: one shared file for every preference/state path, every
