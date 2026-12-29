@@ -18,20 +18,29 @@
 
 set -uo pipefail
 
-PREFS="${MSTR_PREFS:-/Library/Preferences}"
-STATE_FILE="$PREFS/com.disable-screentime.state"
-MODE_FILE="$PREFS/com.disable-screentime.mode"
-UID_FILE="$PREFS/com.disable-screentime.uid"
-
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB=/Library/Scripts/disable-screentime.sh
-IOS=/Library/Scripts/mstr-ios.sh
-# Run straight from a clone (bin/mstr) and the clone's files are used.
-if [[ -f "$HERE/../lib/disable-screentime.sh" ]]; then
-    LIB="$(cd "$HERE/.." && pwd)/lib/disable-screentime.sh"
+# Run straight from a clone (bin/mstr): use the clone's library and path file.
+# Installed to /usr/local/bin/mstr: use /Library/Scripts/mstr-paths.sh, not
+# anything that happens to sit in /usr/local/lib.
+CLONE=""
+if [[ -f "$HERE/../lib/disable-screentime.sh" && -r "$HERE/../lib/mstr-paths.sh" ]]; then
+    CLONE="$(cd "$HERE/.." && pwd)/lib"
+    MSTR_PATHS="$CLONE/mstr-paths.sh"
+else
+    MSTR_PATHS=/Library/Scripts/mstr-paths.sh
 fi
-if [[ -f "$HERE/../lib/mstr-ios.sh" ]]; then
-    IOS="$(cd "$HERE/.." && pwd)/lib/mstr-ios.sh"
+if [[ ! -r "$MSTR_PATHS" ]]; then
+    printf 'mstr: missing %s\n' "$MSTR_PATHS" >&2
+    exit 1
+fi
+# shellcheck source=../lib/mstr-paths.sh
+. "$MSTR_PATHS"
+
+LIB="$SCRIPT_DEST"
+IOS="$IOS_DEST"
+if [[ -n "$CLONE" ]]; then
+    LIB="$CLONE/disable-screentime.sh"
+    IOS="$CLONE/mstr-ios.sh"
 fi
 
 red()   { printf '\033[31m%s\033[0m\n' "$1"; }

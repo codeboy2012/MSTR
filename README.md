@@ -59,7 +59,7 @@ Or, in one line:
 curl -L github.com/codeboy2012/MSTR/raw/main/i | sudo bash
 ```
 
-The one-line installer downloads one fixed release tarball (tag `v1.11.0`),
+The one-line installer downloads one fixed release tarball (tag `v2.0.0`),
 checks its SHA-256, unpacks it to a temp dir, runs the checks, applies the patch
 and removes the temp dir. It keeps the output in `/tmp/mstr-install.log`.
 
@@ -68,6 +68,7 @@ On a terminal, `install.sh` asks what to do:
 1. Remove Screen Time on this Mac
 2. Make an iPhone/iPad profile (removable in Settings)
 3. Make an iPhone/iPad profile that cannot be removed on the device
+   (explains the limits and asks you to confirm first)
 
 Options 2 and 3 write the profile and exit; they need no root.
 
@@ -179,6 +180,15 @@ within minutes. Only the organizer can turn Screen Time off for that member
 Mac from the account at [appleid.apple.com](https://appleid.apple.com) →
 Sign-In & Security → Devices. **Online services cannot be patched.**
 
+## Can MSTR hide only some apps from Screen Time?
+
+No, not on a stock iPhone or iPad. Screen Time records every app that runs.
+Hiding an app icon, renaming it or changing its icon does not hide it from
+Screen Time: the app is still listed under Apps & Websites and in the usage
+totals. A configuration profile can block an app from launching, but it cannot
+keep the app out of Screen Time. On a Mac, MSTR either switches all of Screen
+Time off or leaves it on. There is no option to hide or spoof one app.
+
 ## Update
 
 ```bash
@@ -263,6 +273,11 @@ erase note), the Setup Assistant path, the patch engine against a simulated
 Mac, the updater, the release gate and ShellCheck. `.github/workflows/tests.yml`
 runs it on a macOS runner for each push and pull request.
 
+The suite uses sandboxes and fakes: it cannot install a profile on a real
+device or patch a real System volume. `tests/REAL_DEVICES.md` is the manual
+checklist for a real Mac and iPhone/iPad, with the result log. Its v2.0.0
+rows were not run on physical hardware.
+
 ## Repository layout
 
 ```
@@ -270,6 +285,7 @@ install.sh                     installer, --check/--dry-run, iPhone/iPad profile
 update.sh                      verified update: signed tag or SHA-256, then install
 uninstall.sh                   the same in reverse
 i                              one-line installer (curl -L .../i | bash or sudo bash)
+lib/mstr-paths.sh              shared state and install paths for all scripts
 lib/disable-screentime.sh      the patch itself; reads patches/ and applies it
 lib/com.disable-screentime.plist  the boot daemon (system-wide mode)
 lib/disable-screentime-login.sh  per-account login helper (chosen account only)
@@ -283,6 +299,8 @@ tests/patch_sandbox.sh         the patch itself against a simulated Mac
 tests/dry_run.sh               the --dry-run previews in a sandbox
 tests/ask_mode.py              pty driver for install.sh --ask-mode
 tests/i_flow.py                pty driver for the one-line installer i
+tests/menu_ios.py              pty driver for the iPhone/iPad menu options 2 and 3
+tests/REAL_DEVICES.md          manual real-Mac and real-device checklist and results
 tests/update_sandbox.sh        verified updater against a local upstream repo
 tests/release_check.sh         release version/tag/i/tarball consistency gate
 tests/release_sandbox.sh       tests for release_check.sh against fixtures

@@ -44,6 +44,8 @@ os.makedirs(prefs)
 os.makedirs(os.path.join(syslib, "LaunchAgents"))
 os.makedirs(os.path.join(syslib, "LaunchDaemons"))
 shutil.copy(os.path.join(repo, "install.sh"), os.path.join(fake, "install.sh"))
+shutil.copy(os.path.join(repo, "lib", "mstr-paths.sh"),
+            os.path.join(fake, "lib", "mstr-paths.sh"))
 
 with open(os.path.join(fake, "lib", "disable-screentime.sh"), "w") as f:
     f.write('#!/bin/bash\n'

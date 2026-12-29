@@ -41,6 +41,9 @@ sed -e "s#/System/Library#@@SYSLIB@@#g" \
     -e "s#@@SYSLIB@@#/System/Library#g" \
     "$SRC/install.sh" > "$SRC/install.sh.new"
 mv "$SRC/install.sh.new" "$SRC/install.sh"
+sed -e "s#/Library#$ROOT/Library#g" -e "s#/usr/local#$ROOT/usr/local#g" \
+    "$SRC/lib/mstr-paths.sh" > "$SRC/lib/mstr-paths.sh.new"
+mv "$SRC/lib/mstr-paths.sh.new" "$SRC/lib/mstr-paths.sh"
 
 # The stub keeps --list and --gap real (they read the copied patch files) and
 # supplies controlled --status, --print-volume and --global --check answers.
@@ -158,6 +161,8 @@ hasnot "$out" "$out" "Type yes to continue" && ok "skips the yes acknowledgement
 has "$out" "$out" "Services (12 in plan)" && ok "lists all 12 services" || bad "service count missing"
 n=$(grep -c '^  switch off' <<<"$out" || true)
 [[ "$n" -eq 12 ]] && ok "all 12 services would be switched off" || bad "$n services switch off, want 12"
+file_has "$out" install "$ROOT/Library/Scripts/mstr-paths.sh" \
+    && ok "lists the shared paths file as install" || bad "paths file line missing"
 file_has "$out" install "$ROOT/Library/Scripts/disable-screentime.sh" \
     && ok "lists the patch script as install" || bad "patch script install line missing"
 file_has "$out" unchanged "$ROOT/usr/local/bin/mstr" \

@@ -6,7 +6,30 @@ known-good release stays reproducible. `tests/release_check.sh` fails unless
 `VERSION`, the top changelog heading, the git tag, and `i`'s pinned tag and
 SHA-256 agree with the release tarball.
 
-## Unreleased
+## v2.0.0 — 2026-12-29
+
+### Added
+
+- `lib/mstr-paths.sh`: one shared file for every preference/state path, every
+  installed file path and the old-version cleanup paths. `install.sh`,
+  `uninstall.sh`, `mstr`, `disable-screentime.sh` and
+  `disable-screentime-login.sh` source it; `install.sh` installs it to
+  `/Library/Scripts/mstr-paths.sh`, `--check` compares it, and `uninstall.sh`
+  removes it.
+- README FAQ on hiding or spoofing apps from Screen Time: not possible on a
+  stock iPhone or iPad. Screen Time records every running app, and hiding an
+  icon or changing an app's identity does not remove it from Screen Time.
+- `install.sh` menu option 3 (locked iPhone/iPad profile) now says the profile
+  cannot be removed in Settings and asks `Type yes to continue` before it
+  writes the file. Anything else cancels.
+- `tests/menu_ios.py`: pty tests for menu options 2 and 3 (remove, cancel and
+  confirm) against a fake home folder. `tests/setup.sh` checks that install
+  removes old `mstr-tui.sh`, resume plist, scope, jobs and pause files, and
+  `tests/run.sh` checks that uninstall --dry-run lists the old scope and pause
+  files.
+- `tests/REAL_DEVICES.md`: manual checklist for a real Mac and supervised
+  iPhone/iPad, with a result log. No physical device was available for
+  v2.0.0; the automated suite uses sandboxes only.
 
 ### Changed
 

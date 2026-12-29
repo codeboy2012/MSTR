@@ -78,8 +78,15 @@
 set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MSTR_PATHS_SRC="$SRC_DIR/lib/mstr-paths.sh"
+if [[ ! -r "$MSTR_PATHS_SRC" ]]; then
+    printf 'MSTR: missing %s\n' "$MSTR_PATHS_SRC" >&2
+    exit 1
+fi
+# shellcheck source=lib/mstr-paths.sh
+. "$MSTR_PATHS_SRC"
 
-VERSION="1.11.0"
+VERSION="2.0.0"
 # safe.directory only for this one path: as root, git otherwise refuses a
 # user-owned repo with "dubious ownership" and the stamp would read "unknown".
 COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -88,21 +95,6 @@ COMMIT="$(git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD 
 # the command and drop the delay so the sandbox never reboots this Mac.
 REBOOT_CMD="${MSTR_REBOOT:-/sbin/reboot}"
 REBOOT_DELAY="${MSTR_REBOOT_DELAY:-5}"
-
-SCRIPT_DEST="/Library/Scripts/disable-screentime.sh"
-DAEMON_DEST="/Library/LaunchDaemons/com.disable-screentime.plist"
-DAEMON_LABEL="com.disable-screentime"
-MSTR_BIN="/usr/local/bin/mstr"
-USER_AGENT_DEST="/Library/LaunchAgents/com.disable-screentime.user.plist"
-USER_AGENT_LABEL="com.disable-screentime.user"
-LOGIN_SCRIPT_DEST="/Library/Scripts/disable-screentime-login.sh"
-IOS_DEST="/Library/Scripts/mstr-ios.sh"
-PREFS="${MSTR_PREFS:-/Library/Preferences}"
-STATE_FILE="$PREFS/com.disable-screentime.state"
-ORIG_FILE="$PREFS/com.disable-screentime.orig"
-MODE_FILE="$PREFS/com.disable-screentime.mode"
-UID_FILE="$PREFS/com.disable-screentime.uid"
-PATCHES_DEST="/Library/Scripts/patches"
 
 red()   { printf '\033[31m%s\033[0m\n' "$1"; }
 green() { printf '\033[32m%s\033[0m\n' "$1"; }
@@ -138,6 +130,7 @@ On a terminal, with no action flag, install.sh asks:
   1) Remove Screen Time on this Mac
   2) Make an iPhone/iPad profile (removable in Settings)
   3) Make an iPhone/iPad profile that cannot be removed on the device
+     (asks you to confirm first)
 
 --scope=all is accepted for old scripts (Screen Time is the only scope).
 
@@ -249,7 +242,18 @@ choose_action() {
     case "${answer:-1}" in
         1) ;;
         2) ios_profile=1; ios_lock=--removable ;;
-        3) ios_profile=1; ios_lock=--lock ;;
+        3)
+            echo
+            echo "  A locked profile cannot be removed in Settings."
+            echo "  To take it off you need Apple Configurator from the Mac that"
+            echo "  supervised the device, or you must erase the device."
+            printf 'Type yes to continue: '
+            read -r answer || answer=""
+            if [[ "$answer" != yes ]]; then
+                red "Cancelled -- nothing was changed."
+                exit 1
+            fi
+            ios_profile=1; ios_lock=--lock ;;
         *) red "Unrecognised choice, nothing was changed."; exit 1 ;;
     esac
     echo
@@ -537,6 +541,7 @@ do_install_dry_run() {
     fi
 
     printf '\nFiles\n'
+    print_file_change "$(plan_file_action "$SRC_DIR/lib/mstr-paths.sh" "$PATHS_DEST")" "$PATHS_DEST"
     print_file_change "$(plan_file_action "$SRC_DIR/lib/disable-screentime.sh" "$SCRIPT_DEST")" "$SCRIPT_DEST"
     if [[ "$mode" == user ]]; then
         print_file_change "$(plan_file_action "$SRC_DIR/lib/disable-screentime-login.sh" "$LOGIN_SCRIPT_DEST")" "$LOGIN_SCRIPT_DEST"
@@ -910,8 +915,9 @@ if [[ "$check_only" -eq 1 ]]; then
     fi
 
     if [[ "$mode" == user ]]; then
-        if [[ -f "$SCRIPT_DEST" && -f "$LOGIN_SCRIPT_DEST" && -f "$USER_AGENT_DEST" ]] \
+        if [[ -f "$SCRIPT_DEST" && -f "$LOGIN_SCRIPT_DEST" && -f "$USER_AGENT_DEST" && -f "$PATHS_DEST" ]] \
            && cmp -s "$SRC_DIR/lib/disable-screentime.sh" "$SCRIPT_DEST" \
+           && cmp -s "$SRC_DIR/lib/mstr-paths.sh" "$PATHS_DEST" \
            && cmp -s "$SRC_DIR/lib/disable-screentime-login.sh" "$LOGIN_SCRIPT_DEST" \
            && cmp -s "$SRC_DIR/lib/com.disable-screentime.user.plist" "$USER_AGENT_DEST"; then
             files_ok=1
@@ -928,8 +934,9 @@ if [[ "$check_only" -eq 1 ]]; then
             dim   "  [..] login agent: not installed"
         fi
     else
-        if [[ -f "$SCRIPT_DEST" && -f "$DAEMON_DEST" ]] \
+        if [[ -f "$SCRIPT_DEST" && -f "$DAEMON_DEST" && -f "$PATHS_DEST" ]] \
            && cmp -s "$SRC_DIR/lib/disable-screentime.sh" "$SCRIPT_DEST" \
+           && cmp -s "$SRC_DIR/lib/mstr-paths.sh" "$PATHS_DEST" \
            && cmp -s "$SRC_DIR/lib/com.disable-screentime.plist" "$DAEMON_DEST"; then
             files_ok=1
             green "  [ok] installed files: identical to this clone"
@@ -1079,7 +1086,7 @@ dim "  [..] scope: Screen Time (12 services)"
 # 3. Install / refresh the patch script and the daemon
 # ---------------------------------------------------------------------------
 blue "==> Installing patch script"
-install -d -m 755 /Library/Scripts
+install -d -m 755 "$SCRIPTS_DIR"
 debug "before: $(shasum -a 256 "$SCRIPT_DEST" "$DAEMON_DEST" 2>/dev/null | tr '\n' ' ' || true)"
 
 install_file() {   # src dest mode
@@ -1093,6 +1100,7 @@ install_file() {   # src dest mode
     fi
 }
 
+install_file "$SRC_DIR/lib/mstr-paths.sh" "$PATHS_DEST" 755
 install_file "$SRC_DIR/lib/disable-screentime.sh" "$SCRIPT_DEST" 755
 
 if [[ "$mode" == user ]]; then
@@ -1102,7 +1110,7 @@ if [[ "$mode" == user ]]; then
     dim "  [..] per-account mode: no boot daemon, a login agent instead"
     launchctl bootout "system/$DAEMON_LABEL" >/dev/null 2>&1 || true
     rm -f "$DAEMON_DEST"
-    install -d -m 755 /Library/LaunchAgents
+    install -d -m 755 "$LAUNCH_AGENTS_DIR"
     install_file "$SRC_DIR/lib/disable-screentime-login.sh" "$LOGIN_SCRIPT_DEST" 755
     install_file "$SRC_DIR/lib/com.disable-screentime.user.plist" "$USER_AGENT_DEST" 644
     # /Library/LaunchAgents loads at the next login anyway; starting it now
@@ -1126,14 +1134,13 @@ fi
 
 # The mstr command is installed too: after this it keeps working without the
 # clone.
-install -d -m 755 /usr/local/bin
+install -d -m 755 "$(dirname "$MSTR_BIN")"
 install_file "$SRC_DIR/bin/mstr"        "$MSTR_BIN" 755
 # Older versions shipped a terminal app, a pause helper and saved scope files.
 # They are no longer used, so clear them when an old install is refreshed.
-launchctl bootout "system/com.disable-screentime.resume" >/dev/null 2>&1 || true
-rm -f /Library/Scripts/mstr-tui.sh /Library/LaunchDaemons/com.disable-screentime.resume.plist
-rm -f "$PREFS/com.disable-screentime.scope" "$PREFS/com.disable-screentime.jobs" \
-      "$PREFS/com.disable-screentime.pause"
+launchctl bootout "system/$LEGACY_RESUME_LABEL" >/dev/null 2>&1 || true
+rm -f "$LEGACY_TUI_DEST" "$LEGACY_RESUME_PLIST"
+rm -f "$LEGACY_SCOPE_FILE" "$LEGACY_JOBS_FILE" "$LEGACY_PAUSE_FILE"
 # Standalone, so `mstr ios` keeps working when the clone is gone (the profile
 # it writes is the only job; it needs nothing else from this repo).
 install_file "$SRC_DIR/lib/mstr-ios.sh"  "$IOS_DEST" 755

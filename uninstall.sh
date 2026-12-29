@@ -27,28 +27,13 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PATCH_SRC="$SRC_DIR/lib/disable-screentime.sh"
-
-SCRIPT_DEST="/Library/Scripts/disable-screentime.sh"
-DAEMON_DEST="/Library/LaunchDaemons/com.disable-screentime.plist"
-DAEMON_LABEL="com.disable-screentime"
-MSTR_BIN="/usr/local/bin/mstr"
-PREFS="${MSTR_PREFS:-/Library/Preferences}"
-STATE_FILE="$PREFS/com.disable-screentime.state"
-ORIG_FILE="$PREFS/com.disable-screentime.orig"
-MODE_FILE="$PREFS/com.disable-screentime.mode"
-# Files left by older versions: terminal app, pause helper, saved scope files.
-TUI_DEST="/Library/Scripts/mstr-tui.sh"
-RESUME_LABEL="com.disable-screentime.resume"
-RESUME_PLIST="/Library/LaunchDaemons/$RESUME_LABEL.plist"
-SCOPE_FILE="$PREFS/com.disable-screentime.scope"
-JOBS_FILE="$PREFS/com.disable-screentime.jobs"
-PAUSE_FILE="$PREFS/com.disable-screentime.pause"
-UID_FILE="$PREFS/com.disable-screentime.uid"
-USER_AGENT_DEST="/Library/LaunchAgents/com.disable-screentime.user.plist"
-USER_AGENT_LABEL="com.disable-screentime.user"
-LOGIN_SCRIPT_DEST="/Library/Scripts/disable-screentime-login.sh"
-IOS_DEST="/Library/Scripts/mstr-ios.sh"
-PATCHES_DEST="/Library/Scripts/patches"
+MSTR_PATHS_SRC="$SRC_DIR/lib/mstr-paths.sh"
+if [[ ! -r "$MSTR_PATHS_SRC" ]]; then
+    printf 'MSTR: missing %s\n' "$MSTR_PATHS_SRC" >&2
+    exit 1
+fi
+# shellcheck source=lib/mstr-paths.sh
+. "$MSTR_PATHS_SRC"
 
 red()   { printf '\033[31m%s\033[0m\n' "$1"; }
 green() { printf '\033[32m%s\033[0m\n' "$1"; }
@@ -152,10 +137,11 @@ if [[ "$dry" -eq 1 ]]; then
     echo
     dim "  would remove:"
     found=0
-    for f in "$DAEMON_DEST" "$SCRIPT_DEST" "$MSTR_BIN" \
+    for f in "$DAEMON_DEST" "$SCRIPT_DEST" "$PATHS_DEST" "$MSTR_BIN" \
              "$USER_AGENT_DEST" "$LOGIN_SCRIPT_DEST" "$IOS_DEST" \
              "$STATE_FILE" "$ORIG_FILE" "$MODE_FILE" "$UID_FILE" \
-             "$TUI_DEST" "$RESUME_PLIST" "$SCOPE_FILE" "$JOBS_FILE" "$PAUSE_FILE"; do
+             "$LEGACY_TUI_DEST" "$LEGACY_RESUME_PLIST" "$LEGACY_SCOPE_FILE" \
+             "$LEGACY_JOBS_FILE" "$LEGACY_PAUSE_FILE"; do
         if [[ -e "$f" ]]; then
             printf '    %s\n' "$f"
             found=$((found + 1))
@@ -227,18 +213,19 @@ fi
 # ---------------------------------------------------------------------------
 blue "==> Removing daemon and installed files"
 launchctl bootout "system/$DAEMON_LABEL" >/dev/null 2>&1 || true
-launchctl bootout "system/$RESUME_LABEL" >/dev/null 2>&1 || true
+launchctl bootout "system/$LEGACY_RESUME_LABEL" >/dev/null 2>&1 || true
 launchctl bootout "gui/$target_uid/$USER_AGENT_LABEL" >/dev/null 2>&1 || true
 dscl . -list /Users UniqueID 2>/dev/null \
     | awk '$2 >= 501 && $2 < 65534 { print $2 }' \
     | while read -r other_uid; do
         launchctl bootout "gui/$other_uid/$USER_AGENT_LABEL" >/dev/null 2>&1 || true
     done
-rm -f "$DAEMON_DEST" "$SCRIPT_DEST" "$MSTR_BIN"
+rm -f "$DAEMON_DEST" "$SCRIPT_DEST" "$PATHS_DEST" "$MSTR_BIN"
 rm -f "$USER_AGENT_DEST" "$LOGIN_SCRIPT_DEST" "$IOS_DEST"
 rm -f "$STATE_FILE" "$ORIG_FILE"
 rm -f "$MODE_FILE" "$UID_FILE"
-rm -f "$TUI_DEST" "$RESUME_PLIST" "$SCOPE_FILE" "$JOBS_FILE" "$PAUSE_FILE"
+rm -f "$LEGACY_TUI_DEST" "$LEGACY_RESUME_PLIST" \
+      "$LEGACY_SCOPE_FILE" "$LEGACY_JOBS_FILE" "$LEGACY_PAUSE_FILE"
 rm -rf "$PATCHES_DEST"
 green "  [ok] installed files, mstr command and state removed"
 

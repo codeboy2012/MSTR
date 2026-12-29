@@ -71,6 +71,8 @@ write(os.path.join(bin_dir, "stat"),
 pkg = os.path.join(tmp, "pkg", "MSTR-main")
 os.makedirs(os.path.join(pkg, "lib"))
 shutil.copy(os.path.join(repo, "install.sh"), os.path.join(pkg, "install.sh"))
+shutil.copy(os.path.join(repo, "lib", "mstr-paths.sh"),
+            os.path.join(pkg, "lib", "mstr-paths.sh"))
 with open(os.path.join(pkg, "lib", "disable-screentime.sh"), "w") as f:
     f.write('#!/bin/bash\n'
             'case " $* " in\n'

@@ -63,11 +63,14 @@ set -uo pipefail
 SYS_LIBRARY="${MSTR_SYSTEM_LIBRARY:-/System/Library}"
 AGENT_DIR="$SYS_LIBRARY/LaunchAgents"
 DAEMON_DIR="$SYS_LIBRARY/LaunchDaemons"
-PREFS="${MSTR_PREFS:-/Library/Preferences}"
-ORIG_FILE="$PREFS/com.disable-screentime.orig"
-STATE_FILE="$PREFS/com.disable-screentime.state"
-MODE_FILE="$PREFS/com.disable-screentime.mode"
-UID_FILE="$PREFS/com.disable-screentime.uid"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MSTR_PATHS="$HERE/mstr-paths.sh"
+if [[ ! -r "$MSTR_PATHS" ]]; then
+    echo "disable-screentime: error: missing $MSTR_PATHS" >&2
+    exit 1
+fi
+# shellcheck source=mstr-paths.sh
+. "$MSTR_PATHS"
 LOG_FILE=/var/log/disable-screentime.log
 PB=/usr/libexec/PlistBuddy
 
@@ -78,9 +81,8 @@ PB=/usr/libexec/PlistBuddy
 # A patch file may also set PLIST=<file name without .plist> when the launchd
 # job's file is not named after its label (com.apple.dmd lives in
 # com.apple.dmd.agent.plist). Without it the file name is the label.
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PATCHES_DIR=""
-for d in ${MSTR_PATCHES:-} "$HERE/patches" "$HERE/../patches" /Library/Scripts/patches; do
+for d in ${MSTR_PATCHES:-} "$HERE/patches" "$HERE/../patches" "$PATCHES_DEST"; do
     if [[ -d "$d" ]]; then PATCHES_DIR="$d"; break; fi
 done
 PATCH_FILES=()

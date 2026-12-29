@@ -10,10 +10,10 @@
 #
 # No network in Setup Assistant? Download the tarball on another Mac, copy it
 # over on a USB stick, then run:
-#   bash i /path/to/v1.11.0.tar.gz
-tag=v1.11.0
+#   bash i /path/to/v2.0.0.tar.gz
+tag=v2.0.0
 url="https://github.com/codeboy2012/MSTR/archive/refs/tags/$tag.tar.gz"
-sha="ba692fa089c6f86223529a9fad53962cf8f08f851b0518e6c0f33bdf36b5fe5b"
+sha=""
 log="${MSTR_LOG:-/tmp/mstr-install.log}"
 
 local_src=""

@@ -34,7 +34,7 @@ PREFS="$TMP/prefs"
 mkdir -p "$SRC/lib" "$SRC/bin" "$SRC/patches" "$ROOT" "$BIN" "$PREFS"
 cp install.sh "$SRC/install.sh"
 cp bin/mstr "$SRC/bin/mstr"
-cp lib/mstr-ios.sh lib/disable-screentime-login.sh \
+cp lib/mstr-ios.sh lib/disable-screentime-login.sh lib/mstr-paths.sh \
    lib/com.disable-screentime.plist lib/com.disable-screentime.user.plist "$SRC/lib/"
 cp patches/*.patch "$SRC/patches/"
 
@@ -50,7 +50,9 @@ STUB
 chmod +x "$SRC/lib/disable-screentime.sh"
 
 # Move every write out of /Library and /usr/local into the temp tree.
-sed -i '' -e "s#/Library#$ROOT/Library#g" -e "s#/usr/local#$ROOT/usr/local#g" "$SRC/install.sh"
+for f in "$SRC/install.sh" "$SRC/lib/mstr-paths.sh"; do
+    sed -i '' -e "s#/Library#$ROOT/Library#g" -e "s#/usr/local#$ROOT/usr/local#g" "$f"
+done
 
 # --- PATH stubs ---------------------------------------------------------------
 cat > "$BIN/id" <<'STUB'
@@ -117,12 +119,19 @@ printf 'reboot\n' >> "${MSTR_TEST_REBOOT_LOG:?}"
 STUB
 chmod +x "$BIN"/*
 
-run_case() {   # name users console pgrep_rc
-    local name="$1" users="$2" console="$3" pgrep_rc="$4"
+run_case() {   # name users console pgrep_rc [legacy]
+    local name="$1" users="$2" console="$3" pgrep_rc="$4" legacy="${5:-0}"
     rm -rf "$ROOT" "$PREFS"
     mkdir -p "$PREFS" "$ROOT/Library/Scripts" "$ROOT/Library/LaunchDaemons" \
         "$ROOT/Library/LaunchAgents" "$ROOT/Library/Preferences" \
         "$ROOT/usr/local/bin"
+    if [[ "$legacy" -eq 1 ]]; then
+        : > "$ROOT/Library/Scripts/mstr-tui.sh"
+        : > "$ROOT/Library/LaunchDaemons/com.disable-screentime.resume.plist"
+        printf 'all\n' > "$PREFS/com.disable-screentime.scope"
+        printf 'x\n' > "$PREFS/com.disable-screentime.jobs"
+        printf 'x\n' > "$PREFS/com.disable-screentime.pause"
+    fi
     local log="$TMP/reboot-$name.log"
     : > "$log"
     env PATH="$BIN:$PATH" \
@@ -181,6 +190,24 @@ section "No account yet, but not Setup Assistant"
 run_case nouser $'_mbsetupuser 248\nroot 0' "$(/usr/bin/id -un)" 1
 [[ "$REBOOTS" -eq 0 ]] && ok "no reboot without the Setup Assistant user or app" \
     || bad "rebooted $REBOOTS time(s) outside Setup Assistant"
+
+# ---------------------------------------------------------------------------
+section "Old files from earlier versions"
+run_case legacy "$(/usr/bin/id -un) $(/usr/bin/id -u)" "$(/usr/bin/id -un)" 0 1
+[[ "$RC" -eq 0 ]] && ok "installer exits 0" \
+    || bad "installer exited $RC: $(printf '%s\n' "$OUT" | tail -3 | tr '\n' ' ')"
+missing=0
+for f in "$ROOT/Library/Scripts/mstr-tui.sh" \
+         "$ROOT/Library/LaunchDaemons/com.disable-screentime.resume.plist" \
+         "$PREFS/com.disable-screentime.scope" \
+         "$PREFS/com.disable-screentime.jobs" \
+         "$PREFS/com.disable-screentime.pause"; do
+    [[ -e "$f" ]] && missing=1
+done
+[[ "$missing" -eq 0 ]] && ok "installer removes old TUI, resume job, scope, jobs and pause files" \
+    || bad "an old file is still present after install"
+[[ -f "$ROOT/Library/Scripts/mstr-paths.sh" ]] && ok "installer installs mstr-paths.sh" \
+    || bad "mstr-paths.sh was not installed"
 
 printf '\n%s passed, %s failed\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]

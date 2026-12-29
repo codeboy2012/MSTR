@@ -13,11 +13,13 @@
 
 set -uo pipefail
 
-PREFS="${MSTR_PREFS:-/Library/Preferences}"
-MODE_FILE="$PREFS/com.disable-screentime.mode"
-UID_FILE="$PREFS/com.disable-screentime.uid"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MSTR_PATHS="$HERE/mstr-paths.sh"
+[[ -r "$MSTR_PATHS" ]] || exit 0
+# shellcheck source=mstr-paths.sh
+. "$MSTR_PATHS"
 # MSTR_LIB moves the patch library, so tests/ can run this helper without /Library.
-LIB="${MSTR_LIB:-/Library/Scripts/disable-screentime.sh}"
+LIB="${MSTR_LIB:-$SCRIPT_DEST}"
 
 [[ -r "$MODE_FILE" ]] || exit 0
 [[ "$(tr -d '[:space:]' < "$MODE_FILE" 2>/dev/null)" == user ]] || exit 0

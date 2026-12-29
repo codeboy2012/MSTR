@@ -44,8 +44,9 @@ for p in lib/*.plist; do
     if plutil -lint "$p" >/dev/null 2>&1; then ok "plutil -lint $p"; else bad "plutil -lint $p"; fi
 done
 if command -v python3 >/dev/null 2>&1; then
-    python3 -m py_compile tests/ask_mode.py tests/i_flow.py >/dev/null 2>&1 && ok "py_compile tests/ask_mode.py tests/i_flow.py" \
-        || bad "py_compile tests/ask_mode.py tests/i_flow.py"
+    python3 -m py_compile tests/ask_mode.py tests/i_flow.py tests/menu_ios.py >/dev/null 2>&1 \
+        && ok "py_compile tests/ask_mode.py tests/i_flow.py tests/menu_ios.py" \
+        || bad "py_compile tests/ask_mode.py tests/i_flow.py tests/menu_ios.py"
 else
     skip "python3 not installed (pty key tests skipped)"
 fi
@@ -130,6 +131,9 @@ section "uninstall --dry-run"
 mkdir -p "$TMP/prefs-un"
 printf 'com.apple.ScreenTimeAgent\ttrue\ncom.apple.ScreenTimeSettingsAgent\tunset\n' \
     > "$TMP/prefs-un/com.disable-screentime.orig"
+printf 'all\n' > "$TMP/prefs-un/com.disable-screentime.scope"
+printf 'x\n' > "$TMP/prefs-un/com.disable-screentime.jobs"
+printf '1\n' > "$TMP/prefs-un/com.disable-screentime.pause"
 # A launchctl that would fail loudly if a dry run ever unloaded anything.
 mkdir -p "$TMP/bin-nolaunch"
 printf '#!/bin/bash\nexit 99\n' > "$TMP/bin-nolaunch/launchctl"
@@ -158,6 +162,10 @@ fi
 grep -q "$TMP/prefs-un/com.disable-screentime.orig" <<<"$out" \
     && ok "dry run lists the records it would remove" \
     || bad "dry run did not list the records"
+grep -q "$TMP/prefs-un/com.disable-screentime.scope" <<<"$out" \
+    && grep -q "$TMP/prefs-un/com.disable-screentime.pause" <<<"$out" \
+    && ok "dry run lists old scope and pause files" \
+    || bad "dry run did not list the old scope and pause files"
 
 # ---------------------------------------------------------------------------
 section "per-account uninstall --dry-run"
@@ -513,6 +521,19 @@ rc=$?
 [[ "$rc" -eq 0 ]] && head -1 "$TMP/ios-inst-print" | grep -q '<?xml' \
     && ok "install.sh --ios --print writes the profile to stdout" \
     || bad "install.sh --ios --print failed (exit $rc)"
+if command -v python3 >/dev/null 2>&1; then
+    out=$(python3 tests/menu_ios.py "$PWD" 2>&1)
+    rc=$?
+    n=$(printf '%s\n' "$out" | grep -c '^  ok')
+    if [[ "$rc" -eq 0 ]]; then
+        ok "interactive menu options 2 and 3 in a pty ($n checks)"
+    else
+        bad "interactive menu options 2 and 3 in a pty ($n checks passed)"
+        printf '%s\n' "$out" | grep -E '^  FAIL' | sed 's/^/        /'
+    fi
+else
+    skip "menu 2/3 pty tests (python3 missing)"
+fi
 
 # ---------------------------------------------------------------------------
 section "mstr command"
@@ -529,6 +550,22 @@ done
 out=$(bash bin/mstr apply 2>&1)
 [[ $? -eq 1 ]] && grep -q 'needs root' <<<"$out" \
     && ok "mstr apply refuses without root" || bad "mstr apply should refuse without root: $out"
+
+# Installed layout: /usr/local/bin/mstr with no sibling lib/ must load
+# /Library/Scripts/mstr-paths.sh and the installed patch script.
+INST="$TMP/installed"
+mkdir -p "$INST/usr/local/bin" "$INST/Library/Scripts"
+cp bin/mstr "$INST/usr/local/bin/mstr"
+cp lib/disable-screentime.sh lib/mstr-paths.sh "$INST/Library/Scripts/"
+cp -R patches "$INST/Library/Scripts/patches"
+for f in "$INST/usr/local/bin/mstr" "$INST/Library/Scripts/mstr-paths.sh"; do
+    sed -i '' -e "s#/Library#$INST/Library#g" -e "s#/usr/local#$INST/usr/local#g" "$f"
+done
+n=$(bash "$INST/usr/local/bin/mstr" --list-jobs 2>&1 | tail -n +2 | grep -c .)
+[[ "$n" -eq 12 ]] && ok "installed mstr uses /Library/Scripts/mstr-paths.sh" \
+    || bad "installed mstr listed $n services, want 12"
+[[ ! -e "$INST/usr/local/lib" ]] && ok "installed mstr has no /usr/local/lib fallback" \
+    || bad "test fixture unexpectedly has /usr/local/lib"
 
 # ---------------------------------------------------------------------------
 section "setup assistant sandbox"
@@ -547,6 +584,7 @@ fi
 section "mstr status"
 mkdir -p "$TMP/status/bin" "$TMP/status/lib" "$TMP/status/prefs" "$TMP/status/daemons"
 cp bin/mstr "$TMP/status/bin/mstr"
+cp lib/mstr-paths.sh "$TMP/status/lib/mstr-paths.sh"
 cat > "$TMP/status/lib/disable-screentime.sh" <<'STUB'
 #!/bin/bash
 case " $* " in
@@ -702,6 +740,15 @@ grep -q 'mstr ios' README.md && grep -q -- '--lock' README.md \
     && ok "README documents mstr ios and --lock" || bad "iPhone/iPad options missing from README"
 grep -q 'com.apple.dmd' README.md && grep -q 'The 12 services' README.md \
     && ok "README lists the 12 services" || bad "service table missing from README"
+grep -q 'hide only some apps from Screen Time' README.md \
+    && ok "README has the Screen Time app-hiding FAQ" \
+    || bad "README FAQ on hiding apps is missing"
+grep -q 'tests/REAL_DEVICES.md' README.md \
+    && ok "README points to the real-device checklist" \
+    || bad "README does not mention tests/REAL_DEVICES.md"
+grep -q 'lib/mstr-paths.sh' README.md \
+    && ok "README lists the shared paths file" \
+    || bad "README layout missing lib/mstr-paths.sh"
 
 # ---------------------------------------------------------------------------
 section "shellcheck"
