@@ -162,8 +162,8 @@ if "Type yes to continue" not in text:
 else:
     bad("menu 2 asked the lock confirmation")
 if ("does NOT stop the" in text and "asks for the Screen Time passcode" in text
-        and "come from iCloud" in text):
-    ok("menu 2 prints the passcode/erase caveat")
+        and "come from iCloud" in text and "family-managed account" in text):
+    ok("menu 2 prints the passcode/erase and clearing caveat")
 else:
     bad("menu 2 caveat is missing")
 
@@ -204,8 +204,9 @@ else:
     bad("menu 3 profile is not locked")
 if ("This profile cannot be removed on the device" in text
         and "does NOT stop the" in text
-        and "asks for the Screen Time passcode" in text):
-    ok("menu 3 prints removal and passcode/erase notes")
+        and "asks for the Screen Time passcode" in text
+        and "family-managed account" in text):
+    ok("menu 3 prints removal, passcode/erase and clearing notes")
 else:
     bad("menu 3 notes are missing")
 

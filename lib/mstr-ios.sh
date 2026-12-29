@@ -21,8 +21,8 @@
 #               Apple Configurator from the Mac that holds the supervision
 #               identity, or erasing the device.
 #   --removable write a profile Settings will let anyone remove. This is the
-#               default: the profile is a switch, not a cage, and removing it
-#               puts Screen Time back the way it was.
+#               default: the profile is a switch, not a cage. Removing it
+#               turns Screen Time back on; old settings and history do not return.
 #
 # Read-only for this Mac: it creates one file and changes nothing else.
 # Exit: 0 = written, 1 = could not write.
@@ -41,6 +41,8 @@ usage: mstr-ios.sh [--out=FILE] [--print] [--lock|--removable]
   --help      this text
 
 Works only on a supervised iPhone or iPad. Changes nothing on this Mac.
+Using it clears Screen Time settings on the device and in iCloud, even on a
+family-managed account. Old settings and history do not come back.
 It switches Screen Time off only: it does NOT stop erasing the device or any
 action that asks for the Screen Time passcode (those come from iCloud).
 EOF
@@ -137,6 +139,10 @@ PLIST
 
 caveat() {
     echo
+    plain "  Using this profile clears Screen Time settings on the device and in"
+    plain "  iCloud, even on a family-managed account. The old settings and history"
+    plain "  do not come back."
+    echo
     plain "  Apple applies this restriction only to a supervised iPhone or iPad."
     plain "  On an unsupervised one the profile installs and does nothing: Settings"
     plain "  > General > VPN & Device Management shows it, Screen Time stays on."
@@ -161,10 +167,10 @@ caveat() {
     echo
     plain "  Works on a child/teen account a parent manages too: Screen Time stays"
     plain "  restricted there, even while Screen Time Sharing is on. With Screen"
-    plain "  Time off on the Mac too, Sign Out works there as well. But take the"
-    plain "  profile off there and the family's Screen Time settings come back from"
-    plain "  iCloud within minutes: only the organizer can turn it off for that"
-    plain "  member."
+    plain "  Time off on the Mac too, Sign Out works there as well. The old family"
+    plain "  settings were cleared in iCloud, so removing the profile turns Screen"
+    plain "  Time back on but does not restore them: the organizer must set them"
+    plain "  again (and can still change them for that member later)."
 }
 
 if [[ "$print_only" -eq 1 ]]; then
@@ -212,14 +218,16 @@ if [[ "$lock" -eq 1 ]]; then
     plain "  Profile for it, so Screen Time cannot just be switched back on. To put it"
     plain "  back, remove it with Apple Configurator from the Mac that supervised the"
     plain "  device (when that Mac holds the supervision identity), or erase the device"
-    plain "  and restore from a backup. The flag itself never touches data."
+    plain "  and restore from a backup. The removal flag itself does not touch data,"
+    plain "  but switching Screen Time off still clears its settings and history."
     dim   "  Want one Settings can remove? Run again with --removable."
 else
     plain "  To put Screen Time back: same pane on the device > Remove Profile."
     dim   "  That works on any device, supervised or not: only a locked profile"
     dim   "  blocks removal in Settings, and this one is not locked."
-    plain "  The old history does not come back with it: switching Screen Time off is"
-    plain "  the same path as Turn Off App & Website Activity, which clears the record."
-    plain "  Removing the profile starts Screen Time again from zero."
+    plain "  Switching Screen Time off clears its settings locally and in iCloud, even"
+    plain "  on a family-managed account. Removing the profile turns Screen Time back"
+    plain "  on, but the old settings and history do not come back; it starts from"
+    plain "  zero."
 fi
 caveat

@@ -11,8 +11,10 @@
 #   mstr --list-jobs       the 12 services MSTR switches off
 #   mstr --help            this text
 #
-# MSTR changes this Mac only. An iPhone or iPad is changed only if you install
-# the profile mstr ios writes, and only when the device is supervised.
+# Using MSTR clears Screen Time settings on the device and in iCloud, even on a
+# family-managed account. MSTR patches only this Mac. An iPhone or iPad is
+# changed only if you install the profile mstr ios writes, and only when the
+# device is supervised.
 #
 # Exit codes: 0 = done, 1 = error (including "needs root").
 
@@ -62,7 +64,9 @@ mstr -- remove Screen Time on this Mac, and make the iPhone/iPad profile.
   mstr --help              this text
 
 Notes:
-  MSTR changes this Mac only. Other Macs are not touched.
+  Using MSTR clears Screen Time settings on the device and in iCloud,
+  even on a family-managed account. The old settings and history do not come
+  back. MSTR patches this Mac only; other Macs are not patched.
   An iPhone or iPad is changed only if you install the profile mstr ios writes,
   and only when the device is supervised. The profile switches Screen Time off;
   it does not stop erasing the device or actions that ask for the Screen Time

@@ -8,6 +8,9 @@
 #                          [--ios [--out=FILE|--print] [--lock|--removable]]
 #                          [--ref=<tag>] [--allow-managed]
 #
+# Using MSTR clears Screen Time settings on this Mac and in iCloud, even on a
+# family-managed account. The old settings and history do not come back.
+#
 # Does everything it can in one run: checks the two macOS prerequisites,
 # installs or refreshes the patch script and the boot daemon, applies the patch
 # if the running snapshot doesn't have it yet, and loads the daemon.
@@ -133,6 +136,10 @@ On a terminal, with no action flag, install.sh asks:
      (asks you to confirm first)
 
 --scope=all is accepted for old scripts (Screen Time is the only scope).
+
+Important: using MSTR clears Screen Time settings on your device and in iCloud,
+even on a family-managed account. The old settings and history do not come
+back.
 
 What the iPhone/iPad profile does NOT do: blocking Screen Time on an iPhone or
 iPad does not stop the device from being erased, and does not stop any other
@@ -285,14 +292,18 @@ choose_mode() {
     fi
 }
 
-# Shown before installing: this Mac stops reporting to Screen Time. The key
-# sentence is bold + underlined so it can't be skimmed past, and nothing is
-# installed until the user types yes.
+# Shown before installing: using MSTR clears Screen Time settings locally and
+# in iCloud. The key warning is bold + underlined so it can't be skimmed past,
+# and nothing is installed until the user types yes.
 acknowledge() {
     local answer
     echo
-    printf '  !!  \033[1;4mNothing on this Mac will report to Screen Time or to\033[0m\n'
-    printf '  !!  \033[1;4miCloud family services any more: no usage, no reports.\033[0m\n'
+    printf '  !!  \033[1;4mUsing MSTR CLEARS Screen Time settings on your device and\033[0m\n'
+    printf '  !!  \033[1;4min iCloud, even on a family-managed account. The old\033[0m\n'
+    printf '  !!  \033[1;4mScreen Time settings and history do not come back.\033[0m\n'
+    echo "  !!"
+    echo "  !!  Nothing on this Mac will report to Screen Time or to iCloud family"
+    echo "  !!  services any more: no usage, no reports."
     echo "  !!"
     echo "  !!  It is your Mac and your account, so it is your call -- but we are"
     echo "  !!  not responsible for what you or anyone else does with that account,"
@@ -1287,7 +1298,8 @@ else
     dim "the patch after macOS updates. After an update, Screen Time may be live for"
     dim "exactly one boot while the daemon re-seals; the next boot is clean."
 fi
-dim "This installer changes this Mac only; iCloud and other devices are untouched."
+red "Important: MSTR clears Screen Time settings on this Mac and in iCloud,"
+red "even on a family-managed account. It does not patch other Macs or devices."
 dim "iPhone/iPad: mstr ios writes a profile for a supervised device (AirDrop it there)."
 debug "finished with status 0"
 

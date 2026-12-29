@@ -248,6 +248,8 @@ else
     echo
 fi
 echo "The patch will no longer be re-applied after macOS updates."
+echo "Uninstalling does not restore Screen Time settings or history that MSTR"
+echo "cleared locally or in iCloud; set them up again by hand."
 echo
 if [[ "$mode" == user ]]; then
     dim "To restore your security posture: in Recovery run csrutil enable, then on"

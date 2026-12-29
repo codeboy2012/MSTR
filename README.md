@@ -7,6 +7,10 @@ One command and one reboot on a Mac; on a terminal it asks what to do. Built
 for macOS 15 (Sequoia), 26 (Tahoe) and 27 (Golden Gate). Tested on macOS 26
 (Intel) and on macOS 27 (Apple Silicon M5).
 
+> **Important: MSTR clears Screen Time settings.** Using MSTR clears Screen Time
+> settings on your device and in iCloud, even on a family-managed account. The
+> old settings and Screen Time history are deleted and do not come back.
+
 > **Important: what the iPhone/iPad profile does not do.** Blocking Screen Time
 > on an iPad or iPhone does not stop the device from being erased, and does not
 > stop any other action that asks for the Screen Time passcode. Those controls
@@ -17,9 +21,9 @@ for macOS 15 (Sequoia), 26 (Tahoe) and 27 (Golden Gate). Tested on macOS 26
 
 | Where | What happens |
 |---|---|
-| **This Mac** | Switches off Screen Time: the dashboard, usage tracking, limits, downtime, Family Controls and the services that carry Screen Time policy. |
-| **An iPhone or iPad** | `mstr ios` writes a configuration profile. On a supervised device it switches Screen Time off. On an unsupervised device it installs but does nothing. |
-| **Other devices and iCloud** | Untouched. A family organizer can still change Screen Time for the Apple Account; MSTR only stops this Mac from enforcing it. |
+| **This Mac** | Switches off Screen Time: the dashboard, usage tracking, limits, downtime, Family Controls and the services that carry Screen Time policy. Also clears Screen Time settings locally and in iCloud, even on a family-managed account. |
+| **An iPhone or iPad** | `mstr ios` writes a configuration profile. On a supervised device it switches Screen Time off and clears its Screen Time settings locally and in iCloud, even on a family-managed account. On an unsupervised device it installs but does nothing. |
+| **Other Macs and devices** | MSTR does not patch them, but Screen Time settings stored in iCloud are cleared for the signed-in Apple Account (even a family-managed one). |
 
 With one real local account the Mac patch is **system-wide** (sealed System
 volume patch, one reboot). With two or more accounts it uses **per-account
@@ -113,6 +117,8 @@ per-account mode. Turn the protections back on when you uninstall.
 Install MSTR **before** signing in to the family Apple Account. A new Mac starts
 with a local account and no Apple Account, so Screen Time is not on yet. Patch
 it first; when you sign in afterwards, the Screen Time services are already off.
+Using MSTR clears Screen Time settings locally and in iCloud, even on a
+family-managed account.
 
 In Setup Assistant, Terminal is **Control + Option + Command + T**. The
 one-line installer works there (run as root via `su -`, set a root password
@@ -146,6 +152,10 @@ stop the device from being erased, and it cannot remove or bypass the Screen
 Time passcode. Actions that ask for the Screen Time passcode — including Erase
 All Content and Settings — come from iCloud, and MSTR cannot stop them.
 
+**It clears Screen Time settings.** On a supervised device the profile clears
+Screen Time settings on the device and in iCloud, even on a family-managed
+account. The old settings and history do not come back.
+
 **Supervise it without erasing** with [Cowabunga
 Lite](https://github.com/leminlimez/CowabungaLite/releases/latest). Open the
 app, plug the phone in, trust the Mac, open **Setup Options**, tick **Enable
@@ -164,8 +174,9 @@ Install**. One profile per device; the same file works for each.
 back on any device. `--lock` writes a profile Settings will not remove; taking
 it off then means Apple Configurator from the Mac that holds the supervision
 identity, or an erase plus a restore from backup. Removing the profile turns
-Screen Time on again, and the old usage history does not come back: switching
-Screen Time off deletes it.
+Screen Time on again, but the old settings and usage history do not come back:
+switching Screen Time off clears its settings locally and in iCloud, even on a
+family-managed account, and deletes the history.
 
 ### If a parent manages this account
 
@@ -174,11 +185,12 @@ in a Family group**, and Screen Time stays off. Settings shows *Screen Time has
 been restricted.*, even while Screen Time Sharing is on for the family. With
 Screen Time off on the Mac too, signing out of the child/teen account works.
 
-If you remove the profile, the organizer's settings come back from iCloud
-within minutes. Only the organizer can turn Screen Time off for that member
-(Family Sharing → member → Screen Time → Turn Off Screen Time), or remove the
-Mac from the account at [appleid.apple.com](https://appleid.apple.com) →
-Sign-In & Security → Devices. **Online services cannot be patched.**
+**Using MSTR clears Screen Time settings for that family-managed account in
+iCloud as well as on the device.** The organizer's old limits and downtime are
+deleted. If you remove the profile, Screen Time turns back on, but the old
+settings do not come back from iCloud: the organizer must set them again
+(Family Sharing → member → Screen Time). The organizer can still change Screen
+Time for the Apple Account later. **Online services cannot be patched.**
 
 ## Can MSTR hide only some apps from Screen Time?
 
@@ -221,8 +233,10 @@ sudo bash uninstall.sh --dry-run
 `uninstall.sh` re-enables the Screen Time jobs, re-seals a snapshot, removes the
 daemon or login agent, the scripts, the records and the `mstr` command, and
 says when a reboot is needed. It restores each job to the `Disabled` value MSTR
-found before its first patch. Afterwards turn SIP and Authenticated Root back
-on in Recovery, set Full Security on Apple Silicon, and turn FileVault back on.
+found before its first patch. Uninstalling does not restore Screen Time
+settings or history cleared by MSTR, locally or in iCloud; set them up again by
+hand. Afterwards turn SIP and Authenticated Root back on in Recovery, set Full
+Security on Apple Silicon, and turn FileVault back on.
 
 ## The 12 services
 
@@ -250,6 +264,10 @@ installer, uninstaller and `mstr` all read those files.
   Silicon that puts the Mac in **Permissive Security**. Turn them back on when
   you are done.
 - **FileVault is off** in system-wide mode.
+- **Screen Time settings are cleared locally and in iCloud.** Using MSTR clears
+  Screen Time settings on the device and in iCloud for the Apple Account, even
+  on a family-managed account. The old settings and history do not come back
+  when you uninstall or remove the profile.
 - **Apple updates replace the System volume.** The daemon re-applies the patch
   at boot; the login agent re-applies it per account at login. A job renamed by
   macOS is skipped and reported by `mstr status`.

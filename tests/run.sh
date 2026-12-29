@@ -290,18 +290,41 @@ grep -q 'does not stop the device from being erased' README.md \
     && grep -q 'Screen Time passcode' README.md \
     && ok "README has the passcode and erase note" \
     || bad "README passcode and erase note missing"
+grep -q 'clears Screen Time settings' README.md \
+    && grep -q 'even on a family-managed account' README.md \
+    && ! grep -q 'Other devices and iCloud.*Untouched' README.md \
+    && ! grep -q "organizer's settings come back from iCloud" README.md \
+    && ! grep -q 'within minutes' README.md \
+    && ok "README warns that Screen Time settings are cleared locally and in iCloud" \
+    || bad "README clearing warning is missing or stale"
 grep -q 'blocking Screen Time on an iPhone or' install.sh \
     && grep -q 'does not stop the device from being erased' install.sh \
     && grep -q 'does not stop any other' install.sh \
     && ok "install.sh help has the passcode and erase note" \
     || bad "install.sh help passcode note missing or inconsistent"
+grep -q 'clears Screen Time settings' install.sh \
+    && grep -q 'CLEARS Screen Time settings' install.sh \
+    && grep -q 'even on a family-managed account' install.sh \
+    && ! grep -q 'iCloud and other devices are untouched' install.sh \
+    && ok "install.sh warns that Screen Time settings are cleared locally and in iCloud" \
+    || bad "install.sh clearing warning is missing or stale"
+grep -q 'clears Screen Time settings' bin/mstr \
+    && grep -q 'even on a family-managed account' bin/mstr \
+    && ok "mstr help warns that Screen Time settings are cleared locally and in iCloud" \
+    || bad "mstr help clearing warning is missing"
+grep -q 'Uninstalling does not restore Screen Time settings or history' uninstall.sh \
+    && grep -q 'cleared locally or in iCloud' uninstall.sh \
+    && ok "uninstall.sh warns that cleared Screen Time settings and history are not restored" \
+    || bad "uninstall.sh clearing warning is missing"
 grep -q 'does NOT stop the' lib/mstr-ios.sh \
     && grep -q 'device from being erased' lib/mstr-ios.sh \
     && grep -q 'does not stop any other action that' lib/mstr-ios.sh \
     && grep -q 'Screen Time passcode' lib/mstr-ios.sh \
     && grep -q 'come from iCloud' lib/mstr-ios.sh \
-    && ok "mstr ios caveat has the passcode and erase note" \
-    || bad "mstr ios caveat passcode note missing"
+    && grep -q 'clears Screen Time settings' lib/mstr-ios.sh \
+    && grep -q 'even on a family-managed account' lib/mstr-ios.sh \
+    && ok "mstr ios caveat has the passcode, erase and clearing notes" \
+    || bad "mstr ios caveat passcode or clearing note missing"
 
 # ---------------------------------------------------------------------------
 section "multi-user notice"
@@ -415,6 +438,7 @@ if command -v python3 >/dev/null 2>&1; then
        && grep -q '2) Make an iPhone/iPad profile (removable in Settings)' <<<"$out" \
        && grep -q '3) Make an iPhone/iPad profile that cannot be removed on the device' <<<"$out" \
        && grep -q '2) This account only' <<<"$out" \
+       && grep -q 'family-managed account' <<<"$out" \
        && ! grep -q 'What should MSTR disable?' <<<"$out" \
        && grep -q 'Cancelled -- nothing was changed' <<<"$out"; then
         ok "--ask-mode: menu 1, system-wide, then no at the warning cancels"
@@ -490,8 +514,9 @@ grep -qi 'supervised' "$TMP/ios.err" && ok "--print keeps the caveat off stdout"
 grep -q 'does NOT stop the' "$TMP/ios.err" \
     && grep -q 'asks for the Screen Time passcode' "$TMP/ios.err" \
     && grep -q 'come from iCloud' "$TMP/ios.err" \
-    && ok "mstr ios caveat warns about erase and the Screen Time passcode" \
-    || bad "mstr ios erase/passcode caveat missing"
+    && grep -q 'family-managed account' "$TMP/ios.err" \
+    && ok "mstr ios caveat warns about erase, the Screen Time passcode and clearing" \
+    || bad "mstr ios erase/passcode/clearing caveat missing"
 
 # No root, and it is the path docs tell people to use.
 bash install.sh --no-pull --ios --out="$TMP/ios-install.mobileconfig" >"$TMP/ios2.out" 2>&1

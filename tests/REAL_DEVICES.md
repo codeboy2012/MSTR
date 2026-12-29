@@ -17,6 +17,8 @@ release, then add a row to the results table.
       no second reboot beyond the one it reports.
 - [ ] The old-version cleanup removes `mstr-tui.sh`, the resume plist, scope,
       jobs and pause files on an upgraded install.
+- [ ] Using MSTR clears Screen Time settings locally and in iCloud, even on a
+      family-managed account; old settings and history do not come back.
 
 ## iPhone / iPad (supervised)
 
