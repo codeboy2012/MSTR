@@ -1,55 +1,86 @@
+ <div align="center">
+
 # MSTR
 
-**MSTR removes Screen Time on a Mac. It also writes the profile that removes
-Screen Time on a supervised iPhone or iPad.**
+**Screen Time management for macOS, iPhone and iPad.**
 
-One command and one reboot on a Mac; on a terminal it asks what to do. Built
-for macOS 15 (Sequoia), 26 (Tahoe) and 27 (Golden Gate). Tested on macOS 26
-(Intel) and on macOS 27 (Apple Silicon M5).
+A lightweight command-line utility for macOS, with configuration profile generation for supervised iOS and iPadOS devices.
 
-> **Important: MSTR clears Screen Time settings.** Using MSTR clears Screen Time
-> settings on your device and in iCloud, even on a family-managed account. The
-> old settings and Screen Time history are deleted and do not come back.
+[![Latest Release](https://img.shields.io/github/v/release/codeboy2012/MSTR?display_name=tag&style=for-the-badge)](https://github.com/codeboy2012/MSTR/releases)
+[![License](https://img.shields.io/github/license/codeboy2012/MSTR?style=for-the-badge)](LICENSE)
+[![Tests](https://img.shields.io/github/actions/workflow/status/codeboy2012/MSTR/tests.yml?branch=main&style=for-the-badge&label=tests)](https://github.com/codeboy2012/MSTR/actions/workflows/tests.yml)
+[![GitHub Stars](https://img.shields.io/github/stars/codeboy2012/MSTR?style=for-the-badge)](https://github.com/codeboy2012/MSTR/stargazers)
 
-> **Important: what the iPhone/iPad profile does not do.** Blocking Screen Time
-> on an iPad or iPhone does not stop the device from being erased, and does not
-> stop any other action that asks for the Screen Time passcode. Those controls
-> come from iCloud, and MSTR cannot stop them. The profile only switches Screen
-> Time off. It cannot remove or bypass a Screen Time passcode.
+[**Download**](https://github.com/codeboy2012/MSTR/releases/latest) · [**Documentation**](#documentation) · [**Report a Bug**](https://github.com/codeboy2012/MSTR/issues)
 
-## What MSTR does
+</div>
 
-| Where | What happens |
-|---|---|
-| **This Mac** | Switches off Screen Time: the dashboard, usage tracking, limits, downtime, Family Controls and the services that carry Screen Time policy. Also clears Screen Time settings locally and in iCloud, even on a family-managed account. |
-| **An iPhone or iPad** | `mstr ios` writes a configuration profile. On a supervised device it switches Screen Time off and clears its Screen Time settings locally and in iCloud, even on a family-managed account. On an unsupervised device it installs but does nothing. |
-| **Other Macs and devices** | MSTR does not patch them, but Screen Time settings stored in iCloud are cleared for the signed-in Apple Account (even a family-managed one). |
+---
 
-With one real local account the Mac patch is **system-wide** (sealed System
-volume patch, one reboot). With two or more accounts it uses **per-account
-mode** for the account that ran it, with no reboot. `--global` and `--per-user`
-choose the mode. In per-account mode the two shared system daemons stay on, so
-legacy Family Controls limits can still apply; `--check` prints the details.
+## What is MSTR?
 
-**Sign Out on a child account:** with Screen Time off, Sign Out works on a
-parent-managed child/teen account too. On the iPhone or iPad the profile keeps
-Screen Time off even while Screen Time Sharing is on or off.
+MSTR is a command-line utility that switches off Screen Time on macOS.
 
-## Requirements
+It also includes an iPhone and iPad configuration profile generator for supervised devices.
 
-- macOS 11 or later (main targets: 15, 26 and 27). macOS 27 runs on Apple
-  Silicon only; macOS 26 was the last Intel release.
-- SIP filesystem protections off (**Permissive Security** on Apple Silicon).
-- For system-wide mode: Authenticated Root and FileVault off too. Per-account
-  mode writes no System-volume files, so it needs only SIP off.
-- No MDM enrolment, unless `--allow-managed` is given on purpose.
+The project focuses on a straightforward experience: run the installer, choose what you want to do, and let MSTR handle the required operations.
 
-> **macOS 27 notice:** MSTR is tested on macOS 27 only on an Apple Silicon M5
-> MacBook. Other Apple Silicon models are untested. Run `bash install.sh
-> --check` and `mstr status` after installing, and turn MSTR off with
-> `uninstall.sh` if anything looks wrong.
+### Features
 
-## Install on a Mac
+- **macOS support** — Switch off Screen Time services using system-wide or per-account mode.
+- **iPhone and iPad profiles** — Generate removable or locked configuration profiles for supervised devices.
+- **Interactive installer** — Choose an operation directly from your terminal.
+- **System detection** — Checks prerequisites, installation state and supported configurations.
+- **Dry-run support** — Preview changes before applying them.
+- **Status reporting** — Inspect MSTR's installation and service state.
+- **Uninstaller** — Restore the services MSTR changed and remove its installed components.
+- **Verified updates** — Update using a release tag and cryptographic verification.
+
+## Important: understand what happens
+
+MSTR behaves differently depending on which platform you use it on.
+
+| Operation | Local Screen Time settings | iCloud Screen Time settings |
+|---|---|---|
+| macOS installation only | Preserved | Preserved |
+| iPhone/iPad profile on a supervised device | Cleared | Cleared |
+
+> **macOS:** Using MSTR on your Mac does not reset or delete your Screen Time settings or history. This applies locally and in iCloud.
+
+> **iPhone and iPad:** Applying MSTR's profile to a supervised device clears Screen Time settings and history locally and in iCloud. Removing the profile later does not restore the deleted information.
+
+### iPhone and iPad profile limitations
+
+The profile switches Screen Time off. It does not:
+
+- Remove or bypass a Screen Time passcode.
+- Prevent the device from being erased.
+- Block other operations that require the Screen Time passcode.
+- Modify Apple's online services.
+
+The profile requires a supervised device. On an unsupervised device, it can install but does not take effect.
+
+---
+
+## Quick start
+
+### Install using one command
+
+Open Terminal on your Mac and run:
+
+```bash
+curl -fsSL https://github.com/codeboy2012/MSTR/raw/main/i | sudo bash
+```
+
+The installer downloads the pinned release, verifies its SHA-256 checksum, performs prerequisite checks, and starts the installation.
+
+Installer output is saved to:
+
+```text
+/tmp/mstr-install.log
+```
+
+**Prefer to inspect the installer first?** Clone the repository instead:
 
 ```bash
 git clone https://github.com/codeboy2012/MSTR.git
@@ -57,278 +88,390 @@ cd MSTR
 sudo bash install.sh
 ```
 
-Or, in one line:
+The interactive installer guides you through the available operations.
+
+---
+
+## macOS
+
+### How it works
+
+MSTR disables the relevant Screen Time services on your Mac.
+
+It supports two installation modes:
+
+| Mode | Behaviour | Reboot |
+|---|---|---|
+| System-wide | Applies the patch across local accounts | Required |
+| Per-account | Applies the patch to the selected account | Not required |
+
+By default, MSTR selects a mode based on the number of local accounts:
+
+- One local account: system-wide mode.
+- Two or more local accounts: per-account mode.
+
+You can override the automatic selection with `--global` or `--per-user`.
+
+**Per-account limitation:** Two shared system daemons remain enabled. Legacy Family Controls restrictions may therefore continue to apply. Run `--check` for details.
+
+### Requirements
+
+- macOS 11 or later.
+- Main targets: macOS 15 Sequoia, macOS 26 Tahoe and macOS 27 Golden Gate.
+- SIP filesystem protections disabled.
+- System-wide mode additionally requires Authenticated Root and FileVault to be disabled.
+- MDM-enrolled Macs require the explicit `--allow-managed` option.
+
+### Tested configurations
+
+| macOS | Hardware | Status |
+|---|---|---|
+| macOS 26 | Intel Mac | Tested |
+| macOS 27 | Apple Silicon M5 | Tested |
+| macOS 27 | Other Apple Silicon | Untested |
+
+> **macOS 27:** Testing has been limited to an Apple Silicon M5 MacBook. Other Apple Silicon models have not been verified.
+
+### Installer commands
+
+| Command | Description |
+|---|---|
+| `bash install.sh --check` | Read-only prerequisite and status report |
+| `bash install.sh --dry-run` | Preview the proposed changes |
+| `sudo bash install.sh --global` | Force system-wide mode |
+| `sudo bash install.sh --per-user` | Force per-account mode |
+| `sudo bash install.sh --user=502` | Target a specific user ID |
+| `sudo bash install.sh --ask-mode` | Choose the installation mode interactively |
+| `sudo bash install.sh --allow-managed` | Allow installation on an MDM-enrolled Mac |
+| `bash install.sh --list` | List the 12 managed services |
+| `bash install.sh --version` | Display the installer version |
+
+Additional compatibility options:
+
+- `--no-pull` is accepted for older scripts. The installer does not update itself.
+- `--ref=<tag>` requires the repository to be checked out at the specified tag.
+
+### macOS security requirements
+
+MSTR changes macOS service configuration and, in system-wide mode, modifies the sealed System volume.
+
+The installation requires reduced macOS security protections:
+
+- SIP must be disabled.
+- Authenticated Root must also be disabled for system-wide mode.
+- FileVault must be off for system-wide mode.
+- Apple Silicon requires Permissive Security for the applicable configuration.
+
+These changes reduce system security while MSTR is installed. Understand the implications before proceeding. Restore the appropriate protections after uninstalling.
+
+---
+
+## iPhone and iPad
+
+MSTR can generate an Apple configuration profile that switches Screen Time off on a supervised iPhone or iPad.
+
+### Generate a profile
+
+From an existing MSTR installation:
 
 ```bash
-curl -L github.com/codeboy2012/MSTR/raw/main/i | sudo bash
+mstr ios
 ```
 
-The one-line installer downloads one fixed release tarball (tag `v2.0.0`),
-checks its SHA-256, unpacks it to a temp dir, runs the checks, applies the patch
-and removes the temp dir. It keeps the output in `/tmp/mstr-install.log`.
-
-On a terminal, `install.sh` asks what to do:
-
-1. Remove Screen Time on this Mac
-2. Make an iPhone/iPad profile (removable in Settings)
-3. Make an iPhone/iPad profile that cannot be removed on the device
-   (explains the limits and asks you to confirm first)
-
-Options 2 and 3 write the profile and exit; they need no root.
-
-Options for the Mac install:
+Or from the repository:
 
 ```bash
-bash install.sh --check              # read-only report, no root
-bash install.sh --dry-run             # preview services, files and reboot
-sudo bash install.sh --global         # system-wide even with several accounts
-sudo bash install.sh --per-user       # this account only, even with one account
-sudo bash install.sh --user=502       # per-account for that uid
-sudo bash install.sh --ask-mode       # ask system-wide or this account first
-sudo bash install.sh --allow-managed  # continue on an MDM-enrolled Mac
-sudo bash install.sh --list           # the 12 services
-bash install.sh --version
+bash install.sh --ios
 ```
 
-`--no-pull` is accepted for old scripts; `install.sh` never pulls or updates
-itself. `--ref=<tag>` makes it refuse to run unless the clone is at that tag.
+The default output location is:
 
-Exit codes: `0` applied or already applied, `1` still to do or failed, `2`
-blocked by a prerequisite (`--check`: `0` applied, `1` can be applied).
+```text
+~/Desktop/MSTR-iPhone-iPad.mobileconfig
+```
 
-### Read this first: two security switches
+### Available options
 
-In system-wide mode MSTR edits files on the sealed System volume and re-seals a
-new boot snapshot. Do this once, then run the installer again:
+| Command | Description |
+|---|---|
+| `bash install.sh --ios` | Generate a profile |
+| `bash install.sh --ios --removable` | Generate a removable profile |
+| `bash install.sh --ios --lock` | Generate a profile that cannot be removed directly in Settings |
+| `bash install.sh --ios --out=FILE` | Choose an output location |
+| `bash install.sh --ios --print` | Print the profile to standard output |
 
-1. **System Settings → Privacy & Security → FileVault → Turn Off.**
-2. Shut down, hold the power button, choose **Options**.
-3. On Apple Silicon open **Utilities → Startup Security Utility → Reduced
-   Security** first. Then in Terminal run `csrutil disable` and
-   `csrutil authenticated-root disable`.
-4. Reboot into macOS and run the installer again.
+### What the profile changes
 
-On Apple Silicon the Mac is then in **Permissive Security**, which is what MSTR
-needs. Turning SIP off puts an Apple Silicon Mac in Permissive Security even in
-per-account mode. Turn the protections back on when you uninstall.
+The profile contains Apple's Restrictions payload with:
 
-### A new Mac with family Screen Time
+```text
+allowEnablingRestrictions = false
+```
 
-Install MSTR **before** signing in to the family Apple Account. A new Mac starts
-with a local account and no Apple Account, so Screen Time is not on yet. Patch
-it first; when you sign in afterwards, the Screen Time services are already off.
-Using MSTR clears Screen Time settings locally and in iCloud, even on a
-family-managed account.
+On iOS 12 and later, this disables Screen Time and greys out **Enable Screen Time** in Settings.
 
-In Setup Assistant, Terminal is **Control + Option + Command + T**. The
-one-line installer works there (run as root via `su -`, set a root password
-first) and reboots once. **Do not** sign in to the family Apple Account first:
-family Screen Time comes from iCloud and is forced on as soon as that account
-signs in. The **Skip** button on Setup Assistant's Screen Time pane does not
-stop it. After the reboot, skip the Apple Account, create a local account, and
-sign in to Apple later.
+The Screen Time pane remains visible and displays:
 
-## Mobile devices: iPhone and iPad
+*Screen Time has been restricted.*
+
+That message indicates that the profile has taken effect.
+
+### Important profile behaviour
+
+- Supervision is required.
+- An unsupervised device may accept the profile without applying its restrictions.
+- The profile clears Screen Time settings locally and in iCloud.
+- Removing a removable profile switches Screen Time back on.
+- Removing the profile does not restore previously deleted settings or history.
+- A locked profile cannot be removed directly through the device's Settings interface.
+
+**Choose the profile type carefully.** Locked profiles have additional recovery requirements. Consult the device-management documentation before using one.
+
+---
+
+## Updating MSTR
+
+MSTR includes a verified updater.
+
+To update to a specific release:
 
 ```bash
-mstr ios                            # -> ~/Desktop/MSTR-iPhone-iPad.mobileconfig
-bash install.sh --ios               # same thing straight from the clone
-bash install.sh --ios --lock        # profile cannot be removed on the device
-bash install.sh --ios --removable   # removable in Settings (default)
-bash install.sh --ios --out=FILE    # write the profile somewhere else
-bash install.sh --ios --print       # write the profile to stdout
+bash update.sh --tag=vX.Y.Z --sha256=<release-sha256>
 ```
 
-The profile holds Apple's Restrictions payload with
-`allowEnablingRestrictions = false`. On iOS 12 and later that turns Screen Time
-off and greys out **Enable Screen Time** in Settings. The pane stays and reads
-*Screen Time has been restricted.* — that line confirms the profile took effect.
+The updater:
 
-> **The profile only works on a supervised iPhone or iPad.** On an unsupervised
-> device the profile installs and is not applied; Screen Time keeps running.
+1. Retrieves the release information.
+2. Verifies a signed tag against a trusted key, or checks the supplied tarball SHA-256.
+3. Fast-forwards the local repository.
+4. Runs the installer using `--no-pull`.
 
-**What it does not do:** the profile only switches Screen Time off. It does not
-stop the device from being erased, and it cannot remove or bypass the Screen
-Time passcode. Actions that ask for the Screen Time passcode — including Erase
-All Content and Settings — come from iCloud, and MSTR cannot stop them.
-
-**It clears Screen Time settings.** On a supervised device the profile clears
-Screen Time settings on the device and in iCloud, even on a family-managed
-account. The old settings and history do not come back.
-
-**Supervise it without erasing** with [Cowabunga
-Lite](https://github.com/leminlimez/CowabungaLite/releases/latest). Open the
-app, plug the phone in, trust the Mac, open **Setup Options**, tick **Enable
-Supervision** and **Skip Setup**, and press **Apply**. Turn **Skip Setup** on
-together with supervision: supervision alone makes iOS look for a remote MDM
-enrolment the device does not have, and setup fails with `unsupported_url`;
-Skip Setup marks setup finished so that request is never made. If the phone
-shows *iPhone Partially Set Up*, tap **Continue with Partial Setup**, never
-erase.
-
-Then AirDrop the `.mobileconfig` file to the unlocked device and install it:
-**Settings → General → VPN & Device Management → MSTR — Screen Time off →
-Install**. One profile per device; the same file works for each.
-
-**The profile is removable by default.** **Remove Profile** puts Screen Time
-back on any device. `--lock` writes a profile Settings will not remove; taking
-it off then means Apple Configurator from the Mac that holds the supervision
-identity, or an erase plus a restore from backup. Removing the profile turns
-Screen Time on again, but the old settings and usage history do not come back:
-switching Screen Time off clears its settings locally and in iCloud, even on a
-family-managed account, and deletes the history.
-
-### If a parent manages this account
-
-It works there too. Supervision and the profile hold on a **child/teen account
-in a Family group**, and Screen Time stays off. Settings shows *Screen Time has
-been restricted.*, even while Screen Time Sharing is on for the family. With
-Screen Time off on the Mac too, signing out of the child/teen account works.
-
-**Using MSTR clears Screen Time settings for that family-managed account in
-iCloud as well as on the device.** The organizer's old limits and downtime are
-deleted. If you remove the profile, Screen Time turns back on, but the old
-settings do not come back from iCloud: the organizer must set them again
-(Family Sharing → member → Screen Time). The organizer can still change Screen
-Time for the Apple Account later. **Online services cannot be patched.**
-
-## Can MSTR hide only some apps from Screen Time?
-
-No, not on a stock iPhone or iPad. Screen Time records every app that runs.
-Hiding an app icon, renaming it or changing its icon does not hide it from
-Screen Time: the app is still listed under Apps & Websites and in the usage
-totals. A configuration profile can block an app from launching, but it cannot
-keep the app out of Screen Time. On a Mac, MSTR either switches all of Screen
-Time off or leaves it on. There is no option to hide or spoof one app.
-
-## Update
+### Updater options
 
 ```bash
-bash update.sh --tag=vX.Y.Z --sha256=<hash from release notes>
+bash update.sh --check
+bash update.sh --no-run
 ```
 
-`update.sh` fetches the release tags, verifies a signed tag against a trusted
-key or the tarball SHA-256 you pass, then fast-forwards the clean clone and runs
-`install.sh --no-pull`. `--check` verifies only, `--no-run` updates only the
-clone. A clone ahead of the newest release or with local or untracked files is
-refused. The one-line `i` installer pins the release tag and its SHA-256.
+| Option | Description |
+|---|---|
+| `--check` | Verify the update without installing it |
+| `--no-run` | Update the repository without running the installer |
+| `--tag` | Select the release tag |
+| `--sha256` | Supply the expected release tarball checksum |
 
-## Release
+The updater refuses to proceed when the local repository is ahead of the release or contains modified or untracked files.
 
-A release is ready when `VERSION` in `install.sh`, the top `CHANGELOG.md`
-heading, the git tag `vX.Y.Z`, `i`'s pinned tag and SHA-256, and the release
-tarball agree. `tests/release_check.sh` checks them and exits non-zero on any
-mismatch; the manual `release-check` GitHub workflow runs it. Move the
-`Unreleased` entries in `CHANGELOG.md` under `## vX.Y.Z — YYYY-MM-DD`, set
-`VERSION` and `i`'s tag, commit and tag `vX.Y.Z`, add the tarball SHA-256 to
-`i` and the release notes, then run `tests/release_check.sh`. If a release tag
-is moved, a clone that already fetched the old tag must run
-`git fetch --tags --force` before the release check can see the new one.
+---
 
-## Uninstall
+## Uninstalling
+
+To remove MSTR from your Mac:
 
 ```bash
 sudo bash uninstall.sh
+```
+
+To preview the removal:
+
+```bash
 sudo bash uninstall.sh --dry-run
 ```
 
-`uninstall.sh` re-enables the Screen Time jobs, re-seals a snapshot, removes the
-daemon or login agent, the scripts, the records and the `mstr` command, and
-says when a reboot is needed. It restores each job to the `Disabled` value MSTR
-found before its first patch. Uninstalling does not restore Screen Time
-settings or history cleared by MSTR, locally or in iCloud; set them up again by
-hand. Afterwards turn SIP and Authenticated Root back on in Recovery, set Full
-Security on Apple Silicon, and turn FileVault back on.
+The uninstaller:
 
-## The 12 services
+- Re-enables the Screen Time services changed by MSTR.
+- Restores the previous service-disabled states recorded during installation.
+- Removes the system daemon or per-account login agent.
+- Removes installed scripts, records and the `mstr` command.
+- Reports whether a reboot is required.
 
-Each service MSTR switches off is one file in [`patches/`](patches/). The
-installer, uninstaller and `mstr` all read those files.
+**Important:** Uninstalling MSTR does not restore Screen Time settings or history deleted by applying an iPhone/iPad profile.
 
-| # | Service | What it is |
+After uninstalling, restore the macOS security protections that were disabled for installation.
+
+---
+
+## The 12 managed services
+
+MSTR uses individual patch files stored in [`patches/`](patches/).
+
+| # | Service | Purpose |
 |---|---|---|
-| 1 | [`com.apple.ScreenTimeAgent`](patches/01-com.apple.ScreenTimeAgent.patch) | Draws the Screen Time dashboard and keeps its totals |
-| 2 | [`com.apple.ScreenTimeSettingsAgent`](patches/02-com.apple.ScreenTimeSettingsAgent.patch) | Reads and writes the Screen Time settings |
-| 3 | [`com.apple.UsageTrackingAgent`](patches/03-com.apple.UsageTrackingAgent.patch) | Records which apps and websites you use |
-| 4 | [`com.apple.FamilyControlsAgent`](patches/04-com.apple.FamilyControlsAgent.patch) | Enforces parental controls for the signed-in user |
-| 5 | [`com.apple.familycontrols.useragent`](patches/05-com.apple.familycontrols.useragent.patch) | Parental-control prompts and pane |
-| 6 | [`com.apple.familynotificationd`](patches/06-com.apple.familynotificationd.patch) | Time-limit and downtime notifications |
-| 7 | [`com.apple.ManagedSettingsAgent`](patches/07-com.apple.ManagedSettingsAgent.patch) | Pushes managed restrictions into apps |
-| 8 | [`com.apple.familycircled`](patches/08-com.apple.familycircled.patch) | Family membership; feeds the Family pane |
-| 9 | [`com.apple.familycontrols`](patches/09-com.apple.familycontrols.patch) | Parental Controls daemon (`parentalcontrolsd`) |
-| 10 | [`com.apple.RemoteManagementAgent`](patches/10-com.apple.RemoteManagementAgent.patch) | Serves management declarations to this user |
-| 11 | [`com.apple.remotemanagementd`](patches/11-com.apple.remotemanagementd.patch) | Delivers the same declarations system-wide |
-| 12 | [`com.apple.dmd`](patches/12-com.apple.dmd.patch) | Delivers the Screen Time limits that block apps |
+| 01 | `com.apple.ScreenTimeAgent` | Screen Time dashboard and usage totals |
+| 02 | `com.apple.ScreenTimeSettingsAgent` | Screen Time settings |
+| 03 | `com.apple.UsageTrackingAgent` | App and website usage tracking |
+| 04 | `com.apple.FamilyControlsAgent` | Family Controls enforcement |
+| 05 | `com.apple.familycontrols.useragent` | Parental-control prompts and interface |
+| 06 | `com.apple.familynotificationd` | Time-limit and downtime notifications |
+| 07 | `com.apple.ManagedSettingsAgent` | Managed restrictions |
+| 08 | `com.apple.familycircled` | Family membership services |
+| 09 | `com.apple.familycontrols` | Parental Controls daemon |
+| 10 | `com.apple.RemoteManagementAgent` | Per-user management declarations |
+| 11 | `com.apple.remotemanagementd` | System-wide management declarations |
+| 12 | `com.apple.dmd` | Screen Time restrictions delivered to apps |
 
-## Risks
+Each service has its own patch file. The installer, uninstaller and installed `mstr` command use the same service catalogue.
 
-- **SIP and Authenticated Root are off while MSTR is installed.** On Apple
-  Silicon that puts the Mac in **Permissive Security**. Turn them back on when
-  you are done.
-- **FileVault is off** in system-wide mode.
-- **Screen Time settings are cleared locally and in iCloud.** Using MSTR clears
-  Screen Time settings on the device and in iCloud for the Apple Account, even
-  on a family-managed account. The old settings and history do not come back
-  when you uninstall or remove the profile.
-- **Apple updates replace the System volume.** The daemon re-applies the patch
-  at boot; the login agent re-applies it per account at login. A job renamed by
-  macOS is skipped and reported by `mstr status`.
-- **In system-wide mode every local account is affected.** With two or more
-  accounts the installer uses per-account mode. There, the shared daemons stay
-  on: `com.apple.familycontrols` can still enforce legacy Family Controls
-  limits (web content filters, app allow/deny lists, time allowances and
-  curfews), and `com.apple.remotemanagementd` still syncs declarations.
-- **MSTR is a shell script that runs as root** and changes system files. Read it
-  first.
+---
 
-## Tests
+## Testing
+
+Run the complete automated test suite:
 
 ```bash
 bash tests/run.sh
 ```
 
-No root, no reboots, no network. The suite checks `bash -n`, the catalogue,
-`--check` and `--dry-run`, the iPhone/iPad profile (including the passcode and
-erase note), the Setup Assistant path, the patch engine against a simulated
-Mac, the updater, the release gate and ShellCheck. `.github/workflows/tests.yml`
-runs it on a macOS runner for each push and pull request.
+The test suite does not require root privileges, a reboot or network access.
 
-The suite uses sandboxes and fakes: it cannot install a profile on a real
-device or patch a real System volume. `tests/REAL_DEVICES.md` is the manual
-checklist for a real Mac and iPhone/iPad, with the result log. Its v2.0.0
-rows were not run on physical hardware.
+It checks:
 
-## Repository layout
+- Shell syntax.
+- Service catalogue consistency.
+- Installer prerequisite checks.
+- Dry-run behaviour.
+- iPhone/iPad profile generation.
+- Setup Assistant handling.
+- The patch engine in a simulated environment.
+- Interactive installer flows.
+- Update verification.
+- Release consistency.
+- ShellCheck, when installed.
 
+### Real-device testing
+
+Automated tests use simulated environments and cannot prove that a patch works on physical hardware.
+
+They do not install profiles on real devices or modify a real macOS System volume.
+
+See [`tests/REAL_DEVICES.md`](tests/REAL_DEVICES.md) for the manual testing checklist and recorded results.
+
+The v2.0.0 real-device checklist entries have not been completed.
+
+---
+
+## Troubleshooting
+
+### The installer says a prerequisite is missing
+
+Run:
+
+```bash
+bash install.sh --check
 ```
-install.sh                     installer, --check/--dry-run, iPhone/iPad profile
-update.sh                      verified update: signed tag or SHA-256, then install
-uninstall.sh                   the same in reverse
-i                              one-line installer (curl -L .../i | bash or sudo bash)
-lib/mstr-paths.sh              shared state and install paths for all scripts
-lib/disable-screentime.sh      the patch itself; reads patches/ and applies it
-lib/com.disable-screentime.plist  the boot daemon (system-wide mode)
-lib/disable-screentime-login.sh  per-account login helper (chosen account only)
-lib/com.disable-screentime.user.plist  the per-account login agent
-lib/mstr-ios.sh                the iPhone/iPad profile generator (`mstr ios`)
-patches/NN-<label>.patch       one file per service
-bin/mstr                       the installed command: status, apply, ios
-tests/run.sh                   the regression suite (no root)
-tests/setup.sh                 the Setup Assistant path in a sandbox
-tests/patch_sandbox.sh         the patch itself against a simulated Mac
-tests/dry_run.sh               the --dry-run previews in a sandbox
-tests/ask_mode.py              pty driver for install.sh --ask-mode
-tests/i_flow.py                pty driver for the one-line installer i
-tests/menu_ios.py              pty driver for the iPhone/iPad menu options 2 and 3
-tests/REAL_DEVICES.md          manual real-Mac and real-device checklist and results
-tests/update_sandbox.sh        verified updater against a local upstream repo
-tests/release_check.sh         release version/tag/i/tarball consistency gate
-tests/release_sandbox.sh       tests for release_check.sh against fixtures
-tests/shellcheck.sh            ShellCheck, skipped when it is not installed
-.github/workflows/tests.yml    CI: bash -n, ShellCheck and tests/run.sh
-CHANGELOG.md                   what changed in each release
+
+Review the report before attempting installation again.
+
+### Screen Time services are still active
+
+Check the installation status:
+
+```bash
+mstr status
 ```
+
+Per-account mode leaves two shared system daemons enabled, so some legacy Family Controls restrictions may remain.
+
+### macOS updates changed the System volume
+
+macOS updates can replace the System volume. MSTR's boot daemon or login agent reapplies the relevant patch.
+
+If a service has been renamed by macOS, MSTR skips it and reports the issue through:
+
+```bash
+mstr status
+```
+
+### The iPhone/iPad profile installed but did not work
+
+Confirm that the device is supervised. An unsupervised device can install the profile without applying its restrictions.
+
+---
+
+## Repository structure
+
+```text
+MSTR/
+├── install.sh
+├── update.sh
+├── uninstall.sh
+├── i
+│
+├── bin/
+│   └── mstr
+│
+├── lib/
+│   ├── mstr-paths.sh
+│   ├── disable-screentime.sh
+│   ├── disable-screentime-login.sh
+│   ├── mstr-ios.sh
+│   ├── com.disable-screentime.plist
+│   └── com.disable-screentime.user.plist
+│
+├── patches/
+│   └── 01–12 service patch files
+│
+├── tests/
+│   ├── run.sh
+│   ├── setup.sh
+│   ├── patch_sandbox.sh
+│   ├── dry_run.sh
+│   ├── ask_mode.py
+│   ├── i_flow.py
+│   ├── menu_ios.py
+│   ├── update_sandbox.sh
+│   ├── release_check.sh
+│   ├── release_sandbox.sh
+│   ├── shellcheck.sh
+│   └── REAL_DEVICES.md
+│
+├── .github/
+│   └── workflows/
+│       └── tests.yml
+│
+├── CHANGELOG.md
+└── README.md
+```
+
+---
+
+## Release verification
+
+MSTR includes a release consistency check:
+
+```bash
+bash tests/release_check.sh
+```
+
+The check verifies consistency between:
+
+- The installer version.
+- The top `CHANGELOG.md` heading.
+- The Git tag.
+- The release tag and checksum pinned in `i`.
+- The release tarball.
+
+A release should not be published unless all required values agree and the check succeeds.
+
+The manual `release-check` GitHub workflow runs this validation.
+
+---
 
 ## Credits
 
-Based on [jasonzli-DEV/Screentime-Rover](https://github.com/jasonzli-DEV/Screentime-Rover).
+MSTR is based on [Screentime-Rover](https://github.com/jasonzli-DEV/Screentime-Rover), created by [jasonzli-DEV](https://github.com/jasonzli-DEV).
+
+Thank you to the original project for providing the foundation for MSTR.
+
+---
+
+<div align="center">
+
+**MSTR**
+
+*Simple commands. Clear behaviour. Transparent limitations.*
+
+[GitHub Repository](https://github.com/codeboy2012/MSTR) · [Releases](https://github.com/codeboy2012/MSTR/releases) · [Issues](https://github.com/codeboy2012/MSTR/issues)
+
+</div>
