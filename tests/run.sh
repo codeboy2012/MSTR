@@ -805,6 +805,10 @@ grep -q 'img.shields.io/github/license/codeboy2012/MSTR' README.md \
     && grep -q '](LICENSE)' README.md \
     && ok "README License badge links to LICENSE" \
     || bad "README License badge or link missing"
+grep -qF '[Screentime-Remover](https://github.com/jasonzli-DEV/Screentime-Remover)' README.md \
+    && ! grep -qi 'Screentime-Rover' README.md \
+    && ok "README credits Screentime-Remover with the right link" \
+    || bad "README credit name or link is wrong"
 
 # ---------------------------------------------------------------------------
 section "shellcheck"

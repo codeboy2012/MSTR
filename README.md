@@ -475,7 +475,7 @@ If a release tag is moved, a clone that already fetched the old tag must run `gi
 
 ## Credits
 
-MSTR is based on [Screentime-Rover](https://github.com/jasonzli-DEV/Screentime-Rover), created by [jasonzli-DEV](https://github.com/jasonzli-DEV).
+MSTR is based on [Screentime-Remover](https://github.com/jasonzli-DEV/Screentime-Remover), created by [jasonzli-DEV](https://github.com/jasonzli-DEV).
 
 Thank you to the original project for providing the foundation for MSTR.
 
