@@ -795,6 +795,16 @@ if grep -q 'i pins\|i has a\|i pin\|/i\b' tests/release_check.sh tests/release_s
 else
     ok "the release checks no longer mention i"
 fi
+if [[ -f LICENSE ]] && grep -q '^MIT License$' LICENSE \
+   && grep -q '^Copyright (c) 2026 codeboy2012$' LICENSE; then
+    ok "LICENSE file has the MIT License text"
+else
+    bad "LICENSE file is missing or not MIT"
+fi
+grep -q 'img.shields.io/github/license/codeboy2012/MSTR' README.md \
+    && grep -q '](LICENSE)' README.md \
+    && ok "README License badge links to LICENSE" \
+    || bad "README License badge or link missing"
 
 # ---------------------------------------------------------------------------
 section "shellcheck"

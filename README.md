@@ -7,6 +7,7 @@
 A lightweight command-line utility for macOS, with configuration profile generation for supervised iOS and iPadOS devices.
 
 [![Latest Release](https://img.shields.io/github/v/release/codeboy2012/MSTR?display_name=tag&style=for-the-badge)](https://github.com/codeboy2012/MSTR/releases)
+[![License](https://img.shields.io/github/license/codeboy2012/MSTR?style=for-the-badge)](LICENSE)
 [![Tests](https://img.shields.io/github/actions/workflow/status/codeboy2012/MSTR/tests.yml?branch=main&style=for-the-badge&label=tests)](https://github.com/codeboy2012/MSTR/actions/workflows/tests.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/codeboy2012/MSTR?style=for-the-badge)](https://github.com/codeboy2012/MSTR/stargazers)
 
@@ -442,6 +443,7 @@ MSTR/
 │       └── release-check.yml
 │
 ├── CHANGELOG.md
+├── LICENSE
 └── README.md
 ```
 
